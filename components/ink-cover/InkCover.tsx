@@ -40,7 +40,7 @@ function mix3(a: Vec3, b: Vec3, k: number): Vec3 {
 export default function InkCover() {
   const router = useRouter();
   const coverRef = useRef<HTMLElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const domRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -63,7 +63,7 @@ export default function InkCover() {
   useIsoLayout(() => {
     const root = document.documentElement;
     const cover = coverRef.current;
-    const stage = stageRef.current;
+    const dom = domRef.current;
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
     const title = titleRef.current;
@@ -75,7 +75,7 @@ export default function InkCover() {
     const sign = signRef.current;
     const grain = grainRef.current;
     const replay = replayRef.current;
-    if (!cover || !stage || !canvas || !wrap || !title || !sheen || !eyebrow || !sub || !enterWrap || !enter || !sign || !grain || !replay) {
+    if (!cover || !dom || !canvas || !wrap || !title || !sheen || !eyebrow || !sub || !enterWrap || !enter || !sign || !grain || !replay) {
       return;
     }
 
@@ -97,8 +97,8 @@ export default function InkCover() {
     let camNow = 1;
 
     function measure() {
-      if (!stage || !title) return;
-      const sr = stage.getBoundingClientRect();
+      if (!cover || !title) return;
+      const sr = cover.getBoundingClientRect();
       const tr = title.getBoundingClientRect();
       const k = camNow;
       const tx = (tr.left - sr.left) / k;
@@ -108,8 +108,8 @@ export default function InkCover() {
       const fpx = parseFloat(getComputedStyle(title).fontSize);
       const pad = fpx * 0.32;
       L = {
-        w: sr.width / k,
-        h: sr.height / k,
+        w: sr.width,
+        h: sr.height,
         tx,
         ty,
         tw,
@@ -261,9 +261,9 @@ export default function InkCover() {
 
     /* 字形覆盖率贴图：逐字按 DOM 的实际位置画，保证与真实文本逐像素对齐 */
     function buildGlyph() {
-      if (!gl || !L || !title || !stage || !glyphTex) return;
+      if (!gl || !L || !title || !cover || !glyphTex) return;
       const g = gl;
-      const sr = stage.getBoundingClientRect();
+      const sr = cover.getBoundingClientRect();
       const k = camNow;
       const gr = L.gRect;
       const cs = getComputedStyle(title);
@@ -334,6 +334,9 @@ export default function InkCover() {
     let tone: Vec3[] | null = null;
     let warm: Vec3 = [1, 1, 1];
     let cool: Vec3 = [1, 1, 1];
+    let paperCol: Vec3 = [0.898, 0.867, 0.792];
+    /* 纸纹强度：与样式表里 .ic-paper 的 opacity 一致；导出降级终态图时临时置 0（那张图只含墨） */
+    let paperK = 0.07;
 
     function readTokens() {
       const paper = tokenRGB("--ink-paper");
@@ -343,6 +346,7 @@ export default function InkCover() {
       const jade = tokenRGB("--ink-jade");
       /* 墨分五色：清（偏青玉）→ 淡 → 重 → 浓（宣纸）→ 焦（偏金） */
       tone = [mix3(faint, jade, 0.35), mix3(muted, faint, 0.6), muted, paper, mix3(paper, gold, 0.22)];
+      paperCol = paper;
       warm = mix3([1, 1, 1], [gold[0] / paper[0], gold[1] / paper[1], gold[2] / paper[2]], 0.35);
       cool = mix3([1, 1, 1], [jade[0] / paper[0], jade[1] / paper[1], jade[2] / paper[2]], 0.35);
     }
@@ -355,6 +359,8 @@ export default function InkCover() {
       g.viewport(0, 0, canvas.width, canvas.height);
       g.useProgram(progInk);
       g.uniform2f(UI.uRes, L.w, L.h);
+      g.uniform2f(UI.uOrigin, L.w / 2, L.h / 2);
+      g.uniform1f(UI.uCam, camNow);
       g.uniform2f(UI.uC, L.cx, L.cy);
       g.uniform2f(UI.uAB, L.a, L.b);
       g.uniform1f(UI.uBloom, st.bloom);
@@ -387,6 +393,10 @@ export default function InkCover() {
       g.viewport(0, 0, canvas.width, canvas.height);
       g.useProgram(progComp);
       g.uniform2f(UC.uRes, L.w, L.h);
+      g.uniform2f(UC.uOrigin, L.w / 2, L.h / 2);
+      g.uniform1f(UC.uCam, camNow);
+      g.uniform1f(UC.uPaperK, paperK);
+      g.uniform3fv(UC.uPaperCol, paperCol);
       g.uniform2f(UC.uC, L.cx, L.cy);
       g.uniform1f(UC.uDefocus, st.defocus);
       g.uniform1f(UC.uLightX, st.lightX);
@@ -464,12 +474,12 @@ export default function InkCover() {
 
     /* 侧光扫过落款线：把着色器里的光带换算到这只猫的 viewBox 单位 */
     function applyRuleLight(lightX: number, lightK: number) {
-      if (!ruleGrad || !ruleLit || !L || !stage || !sign) return;
+      if (!ruleGrad || !ruleLit || !L || !cover || !sign) return;
       if (lightK < 0.004) {
         ruleLit.style.opacity = "0";
         return;
       }
-      const sr = stage.getBoundingClientRect();
+      const sr = cover.getBoundingClientRect();
       const br = sign.getBoundingClientRect();
       const scale = br.width / 104 / camNow;
       const boxLeft = (br.left - sr.left) / camNow;
@@ -487,13 +497,14 @@ export default function InkCover() {
     const last: Record<string, string | number> = {};
 
     function apply(t: number, S: Schedule) {
-      if (!L || !stage || !title || !wrap || !sheen || !eyebrow || !sub || !enterWrap || !grain) return;
+      if (!L || !dom || !title || !wrap || !sheen || !eyebrow || !sub || !enterWrap || !grain) return;
       const d = domState(t, S, L);
       const ink = inkState(t, S, L);
       if (Math.abs(d.cam - (Number(last.cam) || 1)) > 1e-5) {
         last.cam = d.cam;
         camNow = d.cam;
-        stage.style.transform = d.cam === 1 ? "" : "scale(" + d.cam.toFixed(5) + ")";
+        /* 相机只作用在文字层（will-change: transform → 合成器缩放，不重栅格）；画布里的相机在着色器内 */
+        dom.style.transform = d.cam === 1 ? "" : "scale(" + d.cam.toFixed(5) + ")";
       }
       const m = maskCss(d.mask, L.blobs);
       if (m !== last.mask) {
@@ -588,8 +599,9 @@ export default function InkCover() {
       const t = (now - t0) / 1000;
       const dt = lastNow ? now - lastNow : 0;
       lastNow = now;
-      if (gl && !q.fixed && dt > 40) {
-        if (++q.slow >= 6) {
+      /* 自适应：连续 10 个慢帧才降一档（原来 6 个太急，中端机会在头两秒就被降分辨率） */
+      if (gl && !q.fixed && t > 0.6 && dt > 40) {
+        if (++q.slow >= 10) {
           q.slow = 0;
           if (qScale > 0.5) {
             qScale *= 0.7;
@@ -680,8 +692,8 @@ export default function InkCover() {
       root.classList.add("ink-handoff");
       cover!.classList.add("is-exiting");
       /* 承接线：从落款线的位置向左延伸（坐标取自落款线的实际屏幕位置） */
-      if (stage && sign && L) {
-        const sr = stage.getBoundingClientRect();
+      if (cover && sign && L) {
+        const sr = cover.getBoundingClientRect();
         const br = sign.getBoundingClientRect();
         const scale = br.width / 104 / camNow;
         const boxLeft = (br.left - sr.left) / camNow;
@@ -783,6 +795,8 @@ export default function InkCover() {
 
     function boot() {
       if (disposed) return;
+      /* 画布接管后隐藏 CSS 纸纹层（纸纹改由着色器画，相机推近时与墨严格同步） */
+      if (gl) cover!.classList.add("is-live");
       measure();
       sizeCanvas();
       buildGlyph();
@@ -852,7 +866,9 @@ export default function InkCover() {
         }),
         exportWash: () => {
           S = CFG.full as Schedule;
+          paperK = 0;
           render(CFG.full.total);
+          paperK = 0.07;
           const gr = L!.gRect;
           const k = canvas.width / L!.w;
           const c = document.createElement("canvas");
@@ -878,6 +894,7 @@ export default function InkCover() {
       if (mq && mq.removeEventListener) mq.removeEventListener("change", onMq);
       engineRef.current = null;
       root.classList.remove("js", "rm", "no-gl");
+      cover.classList.remove("is-live");
       root.removeAttribute("data-state");
       if (gl) {
         const g = gl;
@@ -906,9 +923,9 @@ export default function InkCover() {
       <script dangerouslySetInnerHTML={{ __html: INLINE_BOOT }} />
       <link rel="preload" href="/cover/fonts/cover-display.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
       <link rel="preload" href="/cover/fonts/cover-sans.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
-      <div className="ic-stage" ref={stageRef}>
-        <div className="ic-paper" aria-hidden="true" />
-        <canvas className="ic-ink" ref={canvasRef} aria-hidden="true" />
+      <div className="ic-paper" aria-hidden="true" />
+      <canvas className="ic-ink" ref={canvasRef} aria-hidden="true" />
+      <div className="ic-dom" ref={domRef}>
         <div className="ic-content">
           <p className="ic-eyebrow" ref={eyebrowRef}>
             Ninglo · Vault of Ink

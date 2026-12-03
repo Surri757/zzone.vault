@@ -44,11 +44,13 @@
   font-family: var(--ic-sans);
 }
 
-.ic-stage {
+/* 文字 / Enter / 猫：相机只作用在这一层。will-change 让推近走合成器缩放，
+   不会像整屏 transform 那样每帧重栅格纸纹遮罩 —— 这是「丝滑」的关键 */
+.ic-dom {
   position: absolute;
   inset: 0;
-  background: var(--ic-carbon);
   transform-origin: 50% 50%;
+  will-change: transform;
 }
 
 /* 纸纹：纯色 + 遮罩。不用 background-image —— 整屏图会成为 LCP 候选，LCP 必须由 DOM 文本承载 */
@@ -79,6 +81,11 @@
 .no-gl .ic-ink {
   opacity: 0;
   transition: opacity 0.25s linear;
+}
+
+/* 画布接管后隐藏 CSS 纸纹层：纸纹改由着色器画，相机推近时与墨严格同步 */
+.is-live .ic-paper {
+  display: none;
 }
 
 /* 降级终态图：锚在标题盒上（-0.32em），无 JS 时它就是完整封面 */
@@ -308,6 +315,7 @@
   z-index: 5;
   background-color: var(--ic-paper);
   opacity: 0.035;
+  will-change: transform;
   -webkit-mask-image: url("/cover/grain.webp");
   mask-image: url("/cover/grain.webp");
   -webkit-mask-size: 256px 256px;
@@ -397,7 +405,10 @@
   transition: opacity 0.45s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.ink-cover.is-leaving .ic-stage {
+.ink-cover.is-leaving .ic-paper,
+.ink-cover.is-leaving .ic-ink,
+.ink-cover.is-leaving .ic-dom,
+.ink-cover.is-leaving .ic-grain {
   opacity: 0;
   transition: opacity 0.3s ease-in;
 }

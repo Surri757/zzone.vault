@@ -15,7 +15,7 @@ export interface Schedule {
   conv: Window;
   light?: Window;
   recede: Window;
-  /** 入场结束时刻（静默占比按 0–end 计） */
+  /** 入场结束时刻（静默占比按 0–end 计）：4.80 s，其中静默 2.48 s = 51.7% */
   end?: number;
   sign?: Window;
   total: number;
@@ -52,19 +52,19 @@ export interface Layout {
 export const CFG = {
   full: {
     mode: "full",
-    drop: [0.12, 0.29],
-    bloom: [0.29, 0.69],
-    conv: [1.3, 1.7],
-    light: [2.2, 2.56],
-    recede: [2.9, 3.15],
-    end: 3.4,
-    sign: [3.4, 4.0],
-    total: 4.0
+    drop: [0.16, 0.38],
+    bloom: [0.38, 1.1],
+    conv: [1.96, 2.52],
+    light: [3.2, 3.66],
+    recede: [4.28, 4.64],
+    end: 4.8,
+    sign: [4.8, 5.6],
+    total: 5.6
   },
   short: { mode: "short", conv: [0, 0.36], recede: [0, 0.36], total: 0.38 },
   fallback: { mode: "fallback", conv: [0.1, 0.7], recede: [0.45, 0.95], total: 0.95 },
-  /** 镜头：只有一种「极慢推近」，与动作同拍，五次合计 3.2% */
-  cam: { drop: 0.003, bloom: 0.01, conv: 0.01, light: 0.004, recede: 0.005 },
+  /** 镜头：只有一种「极慢推近」，与动作同拍，五次合计 2.0%（在着色器里做，DOM 不做整屏 transform） */
+  cam: { drop: 0.002, bloom: 0.006, conv: 0.006, light: 0.003, recede: 0.003 },
   /** 呼吸：极轻的镜头起伏（幅度 0.12%、周期 2.4 s），与动作同拍 —— 静默期冻结，画面逐像素不变 */
   breath: { amp: 0.0012, period: 2.4 },
   bloomR0: 0.035,
