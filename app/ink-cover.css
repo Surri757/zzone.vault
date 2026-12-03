@@ -178,7 +178,10 @@
   -webkit-background-clip: text;
   background-clip: text;
   pointer-events: none;
-  opacity: 0;
+  /* 常驻绘制：可见性只由 --ic-sheen（窗口外为 0，全透明）决定。
+     不要用 opacity 0/1 开关 —— 那会让这一层在侧光窗口首次出现时才新建
+     Graphite 渲染管线（background-clip:text + 渐变），冷启动首访实测卡 67–129 ms */
+  opacity: 1;
 }
 
 .ic-sub {

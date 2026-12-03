@@ -527,11 +527,12 @@ export default function InkCover() {
         last.lx = lx;
         sheen.style.setProperty("--ic-lx", lx);
       }
-      const sh = d.sheen.toFixed(3);
+      /* 侧光层常驻绘制（见 .ic-sheen）：窗口外把渐变 alpha 归零即可，
+         不用 opacity 0/1 开关 —— 那会让这一层在侧光窗口首次出现时才新建 Graphite 管线 */
+      const sh = (d.sheen > 0.004 ? d.sheen : 0).toFixed(3);
       if (sh !== last.sheen) {
         last.sheen = sh;
         sheen.style.setProperty("--ic-sheen", sh);
-        sheen.style.opacity = d.sheen > 0.004 ? "1" : "0";
       }
       const c = d.content.toFixed(3);
       if (c !== last.content) {
@@ -625,6 +626,38 @@ export default function InkCover() {
       }
       render(t);
       raf = requestAnimationFrame(tick);
+    }
+
+    /**
+     * 开钟前的预演：首访冷启动的两处卡顿（0.39 s 洇开 133–254 ms、3.21 s 侧光 225–316 ms）
+     * 已定位为 GPU 进程的 DOM 离屏栅格里 Skia Graphite + Dawn 首次创建渲染管线
+     * （SVG 渐变描边 = 落款线；background-clip:text + 渐变 = .ic-sheen）。
+     * 这里用真实元素、真实状态把首次管线创建推到开钟之前：层不透明度是合成期属性，
+     * 栅格内容与管线不变，肉眼不可见（0.003）。预热后清掉增量缓存并回到 t=0。
+     */
+    const frames = (n: number) =>
+      new Promise<void>((r) => {
+        let k = 0;
+        const f = () => (++k >= n ? r() : requestAnimationFrame(f));
+        requestAnimationFrame(f);
+      });
+    async function preroll(sched: Schedule) {
+      if (!dom) return;
+      /* ?pre=off：跳过预演（仅用于对照复现：冷启动首访的两处卡顿会回来） */
+      if (params.get("pre") === "off") return;
+      dom.style.opacity = "0.003";
+      /* 侧光窗口加密：管线键对渐变档位（LinearGradient4/8）、msaa-load 变体与光带位置敏感，
+         预演点必须覆盖到实际会创建管线的那些状态（首轮只到 3.25/3.4 时 3.33 s 仍卡 117 ms） */
+      const pts = [0.2, 0.7, 2.2, 4.4, 4.9, sched.total];
+      for (let t = 3.2; t <= 3.62; t += 0.02) pts.push(+t.toFixed(2));
+      for (const t of pts) {
+        apply(t, sched);
+        await frames(1);
+      }
+      dom.style.opacity = "";
+      for (const k of Object.keys(last)) delete last[k];
+      apply(0, sched);
+      await frames(2);
     }
 
     function play(sched: Schedule) {
@@ -822,7 +855,10 @@ export default function InkCover() {
       } catch {
         /* 忽略 */
       }
-      play(params.has("short") || (seen && !params.has("replay")) ? (CFG.short as Schedule) : (CFG.full as Schedule));
+      const sched = params.has("short") || (seen && !params.has("replay")) ? (CFG.short as Schedule) : (CFG.full as Schedule);
+      /* 只有完整入场需要预演（二访短版与降级链路不需要）；预演完再开钟 */
+      if (sched.mode === "full") void preroll(sched).then(() => play(sched));
+      else play(sched);
     }
 
     const fontsReady =
