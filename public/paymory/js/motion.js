@@ -110,9 +110,6 @@ PM.motion = (function () {
       for (const en of list) if (en.isIntersecting) {
         en.target.classList.add('in');
         if (en.target.classList.contains('rv-s')) startReviewCounts(en.target);
-        // 那天有内容进到视口，书脊就上墨（复用这个观察器，不另起 IO）
-        const day = en.target.closest('.day');
-        if (day) { const tick = day.querySelector('.atmo-tick'); if (tick) tick.classList.add('is-inked'); }
         io.unobserve(en.target);
       }
     }, { root, rootMargin: '0px 0px -6% 0px', threshold: 0.01 });

@@ -170,7 +170,6 @@ PM.ui = (function () {
         const sum = g.list.reduce((s, m) => s + m.amount, 0);
         const first = gi === 0;
         return `<section class="day" style="--z:${20 + gi}">
-          <span class="atmo-tick" aria-hidden="true"></span>
           <h2 class="day__label"><span class="day__d">${S.relDay(g.when)}</span>
             <span class="day__meta">${first ? '' : S.md(g.when) + ' ' + S.weekday(g.when) + ' · '}${g.list.length} 张 · ${S.money(sum)}</span></h2>
           ${g.list.map((m) => note(m, idx++)).join('')}

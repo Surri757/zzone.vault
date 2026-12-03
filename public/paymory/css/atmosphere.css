@@ -9,22 +9,7 @@
 /* 只给章节抬一层，让星落在字后面；胶卷条 .film 的吸顶与 z40 不被碰 */
 .page--night > .rv-s, .page--night > .rv-a { position: relative; z-index: 1; }
 
-/* ---------- 屏幕玻璃扫光：仅桌面，一道很淡的奶白高光 ---------- */
-.atmo-glass {
-  position: absolute; z-index: 3; inset: -20%; pointer-events: none; opacity: 0;
-  background: linear-gradient(115deg, transparent 42%, rgba(239, 228, 206, .05) 50%, transparent 58%);
-  transition: opacity var(--t2) var(--ease-out);
-}
-
-/* ---------- 光标伴侣：一点金墨 + 一圈笔意，悬到可按的东西上环张开 ---------- */
-.atmo-cursor { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; visibility: hidden; }
-.atmo-cursor i { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: rgba(230, 198, 132, .9); }
-.atmo-cursor b {
-  position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%;
-  border: 1px solid rgba(230, 198, 132, .38); transform: scale(1);
-  transition: transform var(--t2) var(--ease-out), border-color var(--t2) var(--ease-out);
-}
-.atmo-cursor.is-hot b { transform: scale(1.5); border-color: rgba(230, 198, 132, .72); }
+/* 极简档已移除：屏幕玻璃扫光、光标伴侣（原生光标回来了）。规则留着只为历史对照，新代码不要再用。 */
 
 /* ---------- 按压墨晕：纸上墨、墨夜金 ---------- */
 .atmo-ripple {
@@ -39,14 +24,10 @@
    一律 backwards 填充：延迟期间藏着，播完把 transform 交还给变量/JS，不钉死 */
 html.is-ready .stage__light { animation: atmoBloom .9s var(--ease-out) backwards; }
 html.is-ready .brand { animation: atmoRise .7s var(--ease-out) .08s backwards; }
-html.is-ready .desk-photo { animation: atmoDropA .7s var(--ease-sheet) .12s backwards; }
-html.is-ready .desk-slip { animation: atmoDropB .7s var(--ease-sheet) .2s backwards; }
+html.is-ready .desk-photo, html.is-ready .desk-slip { animation: atmoRise .7s var(--ease-out) .16s backwards; }
 html.is-ready .screen { animation: atmoSettle .6s var(--ease-out) backwards; }
 @keyframes atmoBloom { from { opacity: 0; } }
 @keyframes atmoRise { from { opacity: 0; transform: translate3d(0, 14px, 0); } }
-@keyframes atmoDropA { from { opacity: 0; transform: translate3d(0, -28px, 0) rotate(11deg); } }
-@keyframes atmoDropB { from { opacity: 0; transform: translate3d(0, 24px, 0) rotate(-8deg); } }
-/* 落定只用位移不用缩放：缩放会把 44px 触控目标短暂压到 44 以下，最坏数据闸门会报 small-target */
 @keyframes atmoSettle { from { transform: translate3d(0, 10px, 0); } }
 
 /* ---------- 主题滚动条：只给浏览器窗口这一条；本子与卷轴仍刻意隐藏。颜色走 tokens ---------- */
@@ -56,11 +37,7 @@ html::-webkit-scrollbar-track { background: var(--night); }
 html::-webkit-scrollbar-thumb { background: var(--cream-3); border-radius: 5px; border: 2px solid var(--night); }
 html::-webkit-scrollbar-thumb:hover { background: var(--cream-2); }
 
-/* ---------- 桌面细指针：金墨伴侣就是光标，不再双光标 ---------- */
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .stage { cursor: none; }
-  .stage button, .stage a { cursor: none; }
-}
+/* 极简档：桌面恢复原生光标（光标伴侣已移除） */
 
 /* ---------- 展台接触阴影：物理可信的"摆在桌上" ---------- */
 .atmo-shadow {
@@ -98,13 +75,7 @@ html::-webkit-scrollbar-thumb:hover { background: var(--cream-2); }
 .atmo-stamp::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; border: 1px solid rgba(181, 67, 47, .6); }
 @keyframes atmoStamp { from { opacity: 0; transform: rotate(-12deg) scale(1.2); } to { opacity: .9; transform: rotate(-12deg) scale(1); } }
 
-/* ---------- 装订墨痕：滚过的日子，书脊上墨 ---------- */
-.day { position: relative; }
-.atmo-tick {
-  position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; background: var(--red); opacity: .5;
-  transform: scaleY(0); transform-origin: top; transition: transform .35s var(--ease-out); pointer-events: none;
-}
-.atmo-tick.is-inked { transform: scaleY(1); }
+/* 极简档已移除：装订墨痕（滚动时每过一页就动一次，属于凑数） */
 
 /* ---------- 显影：遮罩从奶白淡出（合成层），与光扫同拍 ---------- */
 .flash .ph::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #F7F0E1; }

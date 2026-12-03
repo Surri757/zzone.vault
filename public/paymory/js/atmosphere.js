@@ -8,6 +8,10 @@ PM.atmosphere = (function () {
   const fine = matchMedia('(hover: hover) and (pointer: fine)');
   const DPR = Math.min(1.75, window.devicePixelRatio || 1);
   const TAU = Math.PI * 2;
+  /* 极简档：每条动效都要对应一个产品事实（数据、动作、物理、声音），纯装饰的一律关掉。
+     关掉的：展台尘光与光锥、笔意拖尾、光标伴侣、玻璃扫光、磁吸导航、空闲呼吸、流星雨、雾、指针镜头光、书房灯尘、装订墨痕。
+     留下的：墨夜星图（数据成画）、保存墨落与盖章（写下去/认账）、显影光扫、交班蒸汽、天台萤火与阵风、台灯光向、接触阴影、整机微倾、按压墨晕。 */
+  const CALM = true;
   // 颜色取自 tokens.css 的同一组值：金 / 奶白 / 墨，画布不参与对比度闸门但也不另起炉灶
   const GOLD = '230,198,132', CREAM = '239,228,206', INK = '59,50,40', WARM = '196,150,80';
 
@@ -53,12 +57,13 @@ PM.atmosphere = (function () {
     phoneDriven = false;
   }
   function reconcile() {
-    const want = scenes.size > 0 && !hidden && !reduced();
+    // 极简档没有展台场景，但指针手感（微倾与接触阴影）仍要跑：没有场景时也要保持这一条 loop
+    const feel = CALM && !!stage && innerWidth > 560 && fine.matches;
+    const want = (scenes.size > 0 || feel) && !hidden && !reduced();
     if (want && !raf) { loops = 1; last = 0; raf = requestAnimationFrame(loop); }
     if (!want && raf) { cancelAnimationFrame(raf); raf = 0; loops = 0; releaseDom(); }
     if (!want && !raf) releaseDom();
-  }
-  function loop(now) {
+  }  function loop(now) {
     raf = requestAnimationFrame(loop);
     const dt = Math.min(.05, (now - (last || now)) / 1000);
     last = now;
@@ -203,7 +208,7 @@ PM.atmosphere = (function () {
     s.conT0 = .6;
     s.flare = -1; s.flareT = 0;
     s.shower = [0, .35, .7].map((d) => ({ d, x: rnd(.15, .7), y: rnd(.05, .3), vx: rnd(240, 330), vy: rnd(130, 190) }));
-    s.showerDone = showerSeen.has(who || 'all');   // 一次访问只揭幕一次，setWho/save 重建不重放
+    s.showerDone = CALM || showerSeen.has(who || 'all');   // 一次访问只揭幕一次，setWho/save 重建不重放
     showerSeen.add(who || 'all');
     s.flareMonth = (m) => { s.flare = m; s.flareT = s.t; };
     s.update = (dt, t) => {
@@ -228,7 +233,7 @@ PM.atmosphere = (function () {
       x.clearRect(0, 0, s.w, s.h);
       // 两团雾：预渲染大精灵，极低 alpha 贴在上下边缘，中段保持墨夜的深
       const fog = glow('fog', GOLD, 256);
-      x.globalAlpha = .018;
+      x.globalAlpha = CALM ? 0 : .018;
       const fw = s.w * .8;
       put(x, fog, -fw * .2 + Math.sin(s.t * .05) * 24, s.h * .02 - fw / 2 + Math.cos(s.t * .04) * 16, fw, fw);
       put(x, fog, s.w * .55 + Math.cos(s.t * .037) * 20, s.h * .86 - fw / 2, fw, fw);
@@ -253,7 +258,7 @@ PM.atmosphere = (function () {
       }
       // 指针镜头光晕
       if (s.gon > .02) {
-        x.globalAlpha = .07 * s.gon;
+        x.globalAlpha = CALM ? 0 : .07 * s.gon;
         const gw = 240;
         put(x, glow('lens', GOLD, 128), s.px - gw / 2, s.py - gw / 2, gw, gw);
       }
@@ -400,7 +405,7 @@ PM.atmosphere = (function () {
         put(x, beam, s.w * (.62 + (s.gx - .5) * .1) - bw / 2, s.h * .1 - bw / 2, bw, bw);
         const dm = glow('mote', CREAM, 32);
         for (const m of P) {
-          x.globalAlpha = (.45 + .5 * (Math.sin(s.t * .8 + m.p) + 1) / 2) * m.z * (s.lamp ? 1 : .45);
+          x.globalAlpha = (.45 + .5 * (Math.sin(s.t * .8 + m.p) + 1) / 2) * m.z * (s.lamp ? 1 : .45) * (CALM ? 0 : 1);
           const r = m.r * 5;
           put(x, dm, m.x * s.w - r / 2, m.y * s.h - r / 2, r, r);
         }
@@ -431,7 +436,7 @@ PM.atmosphere = (function () {
     if (app) reconcileDesk();
   }
   function reconcileDesk() {
-    const on = !!stage && innerWidth > 560 && fine.matches;
+    const on = !CALM && !!stage && innerWidth > 560 && fine.matches;
     if (on && !scenes.has('desk')) { const s = deskScene(); if (reduced()) s.draw(); }
     if (!on && scenes.has('desk')) drop('desk');
     reconcile();
@@ -444,7 +449,7 @@ PM.atmosphere = (function () {
     stage = el;
     stageRect = null;   // 启动阶段不读几何：desk 场景第一次指针进来才量
     const screen = doc.getElementById('screen');
-    if (screen && !glass) {
+    if (!CALM && screen && !glass) {
       glass = doc.createElement('span');
       glass.className = 'atmo-glass';
       glass.setAttribute('aria-hidden', 'true');
@@ -457,7 +462,7 @@ PM.atmosphere = (function () {
       const ph = doc.getElementById('phone');
       if (ph) ph.appendChild(shadow);   // 挂在手机里：位置由 CSS 给，JS 只写相对偏移，启动不读几何
     }
-    if (!cursor) {
+    if (!CALM && !cursor) {
       cursor = doc.createElement('span');
       cursor.className = 'atmo-cursor';
       cursor.setAttribute('aria-hidden', 'true');
@@ -495,7 +500,7 @@ PM.atmosphere = (function () {
     tilt.ly = damp(tilt.ly, ty * 30, 5, dt);
     const idle = pointer.inside ? 0 : 1;
     tilt.bx = damp(tilt.bx, idle, 2, dt);
-    const breathe = Math.sin(performance.now() / 2400) * 3 * tilt.bx;
+    const breathe = CALM ? 0 : Math.sin(performance.now() / 2400) * 3 * tilt.bx;
     if (phone) {
       if (!phoneDriven) { phone.style.transition = 'box-shadow var(--t2) var(--ease-out)'; phoneDriven = true; }   // 逐帧驱动时收掉 transform 过渡，避免双重缓动；只写一次
       phone.style.transform = `perspective(1400px) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg) translate3d(0,${breathe.toFixed(1)}px,0)`;
@@ -510,7 +515,7 @@ PM.atmosphere = (function () {
       sShadow.dx = dx; sShadow.dy = dy;
     }
     if (word) word.style.transform = `translateY(-50%) translate3d(${(-tx * 10).toFixed(1)}px,${(-ty * 8).toFixed(1)}px,0)`;
-    if (glass) {
+    if (!CALM && glass) {
       if (!pointer.inside) { glass.style.opacity = '0'; }
       else {
         const sr = screenRect || (screenRect = doc.getElementById('screen').getBoundingClientRect());
@@ -522,8 +527,8 @@ PM.atmosphere = (function () {
     }
     // 磁吸：只拉导航，且与选中态的 4px 合成；偏移本身也阻尼，逐帧驱动时收掉它的 transform 过渡。
     // 首次指针移动前不写、不读几何：选中态的 4px 过渡完整留给 CSS
-    if (pointer.moved && !navRects) cacheNav();
-    if (navRects && pointer.moved) navEls.forEach((b, i) => {
+    if (!CALM && pointer.moved && !navRects) cacheNav();
+    if (!CALM && navRects && pointer.moved) navEls.forEach((b, i) => {
       const c = navRects[i];
       const dx = pointer.x - c.x, dy = pointer.y - c.y;
       const d = Math.hypot(dx, dy);
