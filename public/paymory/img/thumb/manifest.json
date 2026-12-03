@@ -1,0 +1,353 @@
+{
+  "version": 1,
+  "tiers": [
+    96,
+    192,
+    240,
+    320,
+    480
+  ],
+  "sources": {
+    "barber.jpg": {
+      "sha256": "1b00e2fb0ec91b25503a84b1a4664edb241a2a22c75023f64579386afcbe5da5",
+      "bytes": 25060,
+      "thumbs": {
+        "96": {
+          "bytes": 1781,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 4636,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 5374,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 9490,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 14060,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "bath.jpg": {
+      "sha256": "1cc2bdc092c9fcf5d468370678b98709ccb32dc3bbc3f74699c34385b3d1fe97",
+      "bytes": 20385,
+      "thumbs": {
+        "96": {
+          "bytes": 1653,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 3786,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 4499,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 7519,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 11391,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "fish.jpg": {
+      "sha256": "84f98458d73af27e7144b7b98c0029c5c0c68e70abe27ab3286eeefb3b36d05c",
+      "bytes": 41520,
+      "thumbs": {
+        "96": {
+          "bytes": 2832,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 7581,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 9015,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 15342,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 23646,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "guitar.jpg": {
+      "sha256": "a5f6194a0dadddb0c7e84eb56b98fb34d3990ec1c59300c21c61a8aca78e2ac0",
+      "bytes": 20610,
+      "thumbs": {
+        "96": {
+          "bytes": 1961,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 4306,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 5203,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 7957,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 12234,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "laowang.jpg": {
+      "sha256": "832a779be2969fa9e868224cf64224b5465e1cac06b2b6d902d8bd5832bc2292",
+      "bytes": 31881,
+      "thumbs": {
+        "96": {
+          "bytes": 2428,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 6204,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 7322,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 12290,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 18238,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "milk.jpg": {
+      "sha256": "41bb17d4a8fa11bee343ed071244c476663d98503e6bf2cbf58c48b68209e654",
+      "bytes": 22498,
+      "thumbs": {
+        "96": {
+          "bytes": 2165,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 4923,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 5543,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 9236,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 12961,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "music.jpg": {
+      "sha256": "521d66a364e77aaa77f2c37fd148d1ef96be3a9ad0ed75cdbc84507a29f7a41e",
+      "bytes": 20747,
+      "thumbs": {
+        "96": {
+          "bytes": 1843,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 4123,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 4829,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 8022,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 11738,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "run.jpg": {
+      "sha256": "57317e1c92101340c7d4a23ed6f08854653802c8eea9c3fdd82c82281aa429c9",
+      "bytes": 31164,
+      "thumbs": {
+        "96": {
+          "bytes": 1908,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 5029,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 6292,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 10567,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 17090,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "shows.jpg": {
+      "sha256": "46050b3be0e471a02d7d804ab6f828c9de7da78cca3617baf43420dd2a50ec10",
+      "bytes": 30157,
+      "thumbs": {
+        "96": {
+          "bytes": 2132,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 5579,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 6638,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 11182,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 17126,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "ta.jpg": {
+      "sha256": "1ca90dab36ad38aa96291aadc9c21a55fc9bd903e4c1597d410f96a7ce709f45",
+      "bytes": 23769,
+      "thumbs": {
+        "96": {
+          "bytes": 1966,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 4642,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 5528,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 8994,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 13350,
+          "width": 480,
+          "height": 360
+        }
+      }
+    },
+    "wangcai.jpg": {
+      "sha256": "3c6ab3855276029f8fb470bc6282c5b981b26016db80b1600103e83903078aa9",
+      "bytes": 32397,
+      "thumbs": {
+        "96": {
+          "bytes": 2485,
+          "width": 96,
+          "height": 96
+        },
+        "192": {
+          "bytes": 6195,
+          "width": 192,
+          "height": 192
+        },
+        "240": {
+          "bytes": 7435,
+          "width": 240,
+          "height": 180
+        },
+        "320": {
+          "bytes": 12064,
+          "width": 320,
+          "height": 320
+        },
+        "480": {
+          "bytes": 18411,
+          "width": 480,
+          "height": 360
+        }
+      }
+    }
+  }
+}

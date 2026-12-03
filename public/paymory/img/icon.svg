@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Paymory 账忘录">
+  <rect width="512" height="512" fill="#F7F0E1"/>
+  <rect x="150" y="104" width="212" height="304" rx="4" fill="#FFFCF4" stroke="#B5432F" stroke-width="12"/>
+  <path d="M194 192h124M194 254h124M194 316h78" fill="none" stroke="#B5432F" stroke-width="12" stroke-linecap="round"/>
+</svg>

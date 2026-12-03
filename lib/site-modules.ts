@@ -24,7 +24,8 @@ export const siteModules: SiteModule[] = [
   { id: "data", title: "数", subtitle: "DATA LEDGER", path: "/data", status: "sealed" },
   { id: "atlas", title: "图", subtitle: "ATLAS", path: "/atlas", status: "live" },
   { id: "signal", title: "讯", subtitle: "SIGNALS", path: "/signal", status: "sealed" },
-  { id: "query", title: "问", subtitle: "QUERY", path: "/query", status: "sealed" }
+  { id: "query", title: "问", subtitle: "QUERY", path: "/query", status: "sealed" },
+  { id: "paymory", title: "账忘录", subtitle: "PAYMORY", path: "/paymory", status: "live" }
 ];
 
 export const liveModuleId = siteModules.find((m) => m.status === "live")?.id ?? null;

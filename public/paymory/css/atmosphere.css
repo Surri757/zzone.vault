@@ -1,0 +1,134 @@
+/* Paymory · 氛围层样式：画布层、光标伴侣、按压墨晕、启动落定、主题滚动条。
+   间距只走 4px 网格（grid-audit 棘轮）；颜色只取 tokens 里已有的墨/金/奶白。 */
+
+/* ---------- 画布层：装饰，不接指针 ---------- */
+.atmo { position: absolute; pointer-events: none; }
+.atmo--desk { inset: 0; width: 100%; height: 100%; z-index: 0; }
+.atmo--night { top: 0; left: 0; width: 100%; height: 100%; z-index: 0; }
+.atmo--world { inset: 0; width: 100%; height: 100%; }
+/* 只给章节抬一层，让星落在字后面；胶卷条 .film 的吸顶与 z40 不被碰 */
+.page--night > .rv-s, .page--night > .rv-a { position: relative; z-index: 1; }
+
+/* ---------- 屏幕玻璃扫光：仅桌面，一道很淡的奶白高光 ---------- */
+.atmo-glass {
+  position: absolute; z-index: 3; inset: -20%; pointer-events: none; opacity: 0;
+  background: linear-gradient(115deg, transparent 42%, rgba(239, 228, 206, .05) 50%, transparent 58%);
+  transition: opacity var(--t2) var(--ease-out);
+}
+
+/* ---------- 光标伴侣：一点金墨 + 一圈笔意，悬到可按的东西上环张开 ---------- */
+.atmo-cursor { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; visibility: hidden; }
+.atmo-cursor i { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: rgba(230, 198, 132, .9); }
+.atmo-cursor b {
+  position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%;
+  border: 1px solid rgba(230, 198, 132, .38); transform: scale(1);
+  transition: transform var(--t2) var(--ease-out), border-color var(--t2) var(--ease-out);
+}
+.atmo-cursor.is-hot b { transform: scale(1.5); border-color: rgba(230, 198, 132, .72); }
+
+/* ---------- 按压墨晕：纸上墨、墨夜金 ---------- */
+.atmo-ripple {
+  position: fixed; z-index: 59; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
+  border: 1.5px solid rgba(59, 50, 40, .5); pointer-events: none; opacity: 0; transform: scale(.4);
+}
+.atmo-ripple.is-night { border-color: rgba(230, 198, 132, .6); }
+.atmo-ripple.is-on { animation: atmoRipple .36s var(--ease-out) forwards; }
+@keyframes atmoRipple { from { opacity: .55; transform: scale(.4); } to { opacity: 0; transform: scale(3.2); } }
+
+/* ---------- 启动落定：光先 bloom，纸签落下来，整机轻轻落定 ----------
+   一律 backwards 填充：延迟期间藏着，播完把 transform 交还给变量/JS，不钉死 */
+html.is-ready .stage__light { animation: atmoBloom .9s var(--ease-out) backwards; }
+html.is-ready .brand { animation: atmoRise .7s var(--ease-out) .08s backwards; }
+html.is-ready .desk-photo { animation: atmoDropA .7s var(--ease-sheet) .12s backwards; }
+html.is-ready .desk-slip { animation: atmoDropB .7s var(--ease-sheet) .2s backwards; }
+html.is-ready .screen { animation: atmoSettle .6s var(--ease-out) backwards; }
+@keyframes atmoBloom { from { opacity: 0; } }
+@keyframes atmoRise { from { opacity: 0; transform: translate3d(0, 14px, 0); } }
+@keyframes atmoDropA { from { opacity: 0; transform: translate3d(0, -28px, 0) rotate(11deg); } }
+@keyframes atmoDropB { from { opacity: 0; transform: translate3d(0, 24px, 0) rotate(-8deg); } }
+/* 落定只用位移不用缩放：缩放会把 44px 触控目标短暂压到 44 以下，最坏数据闸门会报 small-target */
+@keyframes atmoSettle { from { transform: translate3d(0, 10px, 0); } }
+
+/* ---------- 主题滚动条：只给浏览器窗口这一条；本子与卷轴仍刻意隐藏。颜色走 tokens ---------- */
+html { scrollbar-width: thin; scrollbar-color: var(--cream-3) var(--night); }
+html::-webkit-scrollbar { width: 10px; }
+html::-webkit-scrollbar-track { background: var(--night); }
+html::-webkit-scrollbar-thumb { background: var(--cream-3); border-radius: 5px; border: 2px solid var(--night); }
+html::-webkit-scrollbar-thumb:hover { background: var(--cream-2); }
+
+/* ---------- 桌面细指针：金墨伴侣就是光标，不再双光标 ---------- */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .stage { cursor: none; }
+  .stage button, .stage a { cursor: none; }
+}
+
+/* ---------- 展台接触阴影：物理可信的"摆在桌上" ---------- */
+.atmo-shadow {
+  position: absolute; z-index: -1; left: 50%; bottom: -44px; width: 416px; height: 120px; margin-left: -208px;
+  pointer-events: none; opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, .5), rgba(0, 0, 0, .22) 46%, transparent 72%);
+}
+
+/* ---------- 墨落入纸：三层晕开，晕成那张便签的胶带色 ---------- */
+.atmo-ink {
+  position: absolute; z-index: 8; width: 120px; height: 120px; margin: -60px 0 0 -60px;
+  pointer-events: none; opacity: 0; transform: scale(.2);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ink, #3B3228) 60%, transparent) 0%, color-mix(in srgb, var(--ink, #3B3228) 26%, transparent) 42%, transparent 70%);
+}
+.atmo-ink::before, .atmo-ink::after {
+  content: ""; position: absolute; inset: 16px; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--ink, #3B3228) 34%, transparent) 0%, transparent 68%);
+}
+.atmo-ink::before { transform: translate3d(-14px, 8px, 0) scale(.8); }
+.atmo-ink::after { transform: translate3d(12px, -10px, 0) scale(.64); }
+.atmo-ink.is-on { animation: atmoInk .7s var(--ease-out) forwards; }
+@keyframes atmoInk {
+  0% { opacity: .55; transform: scale(.2); }
+  60% { opacity: .34; transform: scale(.82); }
+  100% { opacity: 0; transform: scale(1); }
+}
+
+/* ---------- 小票盖章：合计落定，认账 ---------- */
+.atmo-stamp {
+  position: absolute; right: 12px; bottom: 12px; width: 44px; height: 44px; border-radius: 50%;
+  border: 2px solid rgba(181, 67, 47, .78); display: grid; place-items: center;
+  color: var(--red); font-size: 20px; transform: rotate(-12deg); opacity: 0; pointer-events: none;
+  animation: atmoStamp .35s var(--ease-spring) forwards;
+}
+.atmo-stamp::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; border: 1px solid rgba(181, 67, 47, .6); }
+@keyframes atmoStamp { from { opacity: 0; transform: rotate(-12deg) scale(1.2); } to { opacity: .9; transform: rotate(-12deg) scale(1); } }
+
+/* ---------- 装订墨痕：滚过的日子，书脊上墨 ---------- */
+.day { position: relative; }
+.atmo-tick {
+  position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; background: var(--red); opacity: .5;
+  transform: scaleY(0); transform-origin: top; transition: transform .35s var(--ease-out); pointer-events: none;
+}
+.atmo-tick.is-inked { transform: scaleY(1); }
+
+/* ---------- 显影：遮罩从奶白淡出（合成层），与光扫同拍 ---------- */
+.flash .ph::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #F7F0E1; }
+/* 显影与光扫只给"那年今日"那一张大拍立得：每张便签照片都跑两层合成动画，4x 软件光栅下会多出约 0.5s 长任务 */
+.flash.reveal.in .ph::before { animation: atmoDevelop 1.05s var(--ease-out) .08s both; will-change: opacity; }
+@keyframes atmoDevelop { from { opacity: .8; } to { opacity: 0; } }
+
+/* ---------- 显影光扫：与 develop 同拍的一道斜高光 ---------- */
+.flash .ph::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transform: translateX(-120%);
+  background: linear-gradient(105deg, transparent 40%, rgba(255, 252, 244, .5) 50%, transparent 60%);
+}
+.flash.reveal.in .ph::after { animation: atmoSweep 1.05s var(--ease-out) .08s both; will-change: transform, opacity; }
+@keyframes atmoSweep {
+  0% { opacity: 0; transform: translateX(-120%); }
+  15% { opacity: .7; }
+  100% { opacity: 0; transform: translateX(120%); }
+}
+
+/* ---------- 降级与手机 ---------- */
+@media (max-width: 560px) {
+  .atmo-glass, .atmo-cursor, .atmo-shadow { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atmo-cursor, .atmo-ripple, .atmo-glass, .atmo-shadow { display: none; }
+  html.is-ready .stage__light, html.is-ready .brand, html.is-ready .desk-photo, html.is-ready .desk-slip, html.is-ready .screen { animation: none; }
+}

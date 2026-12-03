@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-vt="none">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Paymory · 账忘录</title>
+  <meta name="description" content="记的不是账，是日子。把每一笔花销连同它的故事写进一本手帐。">
+  <meta name="theme-color" content="#1A1511">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="账忘录">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="img/icon-180.png">
+  <link rel="apple-touch-icon" sizes="167x167" href="img/icon-167.png">
+  <link rel="apple-touch-icon" sizes="152x152" href="img/icon-152.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="fonts/lxgw/lxgwwenkai-regular.css">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/parts.css">
+  <link rel="stylesheet" href="css/journal.css">
+  <link rel="stylesheet" href="css/night.css">
+  <link rel="stylesheet" href="css/sanctuary.css">
+  <link rel="stylesheet" href="css/motion.css">
+  <link rel="stylesheet" href="css/atmosphere.css">
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="stage__light" aria-hidden="true"></div>
+    <span class="stage__word" aria-hidden="true">日子</span>
+
+    <aside class="brand">
+      <div class="brand__logo"><b>Paymory</b><span>账忘录</span></div>
+      <p class="brand__tl">记的不是账，是日子。<br><strong>每一笔，都不白花。</strong></p>
+      <p class="brand__desc">把花销、照片和那句话，<br>留在同一张纸上。</p>
+      <nav class="brand__index" aria-label="展台导航">
+        <button class="is-on" data-stage-tab="home" aria-current="page"><span>01</span><b>本子</b><i>今天的纸</i></button>
+        <button data-stage-tab="archives"><span>02</span><b>档案夹</b><i>八段陪伴</i></button>
+        <button data-stage-tab="review"><span>03</span><b>回望</b><i>墨夜纪念册</i></button>
+        <button data-stage-tab="me"><span>04</span><b>扉页</b><i>这本子的主人</i></button>
+        <button data-world-go="youth"><span>05</span><b>净土</b><i>三处歇息之地</i></button>
+      </nav>
+      <div class="brand__foot"><span id="stageHint">2026 · 10 张记忆</span><span class="brand__keys">1—4 翻页 · N 贴一张</span></div>
+    </aside>
+
+    <div class="desk" aria-label="桌面上的记忆">
+      <button class="desk-photo pressable" data-stage-memory="m1">
+        <img src="img/thumb/bath-240.jpg" srcset="img/thumb/bath-240.jpg 1x, img/thumb/bath-480.jpg 2x" alt="洗完澡的旺财">
+        <span>今天 14:20</span><b>洗完香香的</b>
+      </button>
+      <button class="desk-slip pressable" data-stage-tab="review">
+        <span>二〇二三 — 二〇二六</span><b>钱花掉了，<br>日子留下来了</b><i>翻开回望</i>
+      </button>
+    </div>
+
+    <div class="phone" id="phone">
+      <div class="screen" id="screen" data-paper="dot" data-mood="day">
+        <div class="stack">
+          <main id="app" class="app"></main>
+          <nav id="tabbar" class="tabbar" aria-label="主导航"></nav>
+          <aside id="scrollProgress" class="scroll-progress" aria-hidden="true" hidden>
+            <span id="progressNow">01</span><i><b id="progressBar"></b></i><span id="progressTotal">07</span><em id="progressName">陪伴</em>
+          </aside>
+        </div>
+
+        <div id="scrim" class="scrim"></div>
+        <section id="sheet" class="sheet" role="dialog" aria-modal="true" aria-label="贴一张便签" tabindex="-1" hidden></section>
+
+        <div id="veil" class="veil" hidden></div>
+        <div id="mcard" class="mcard" role="dialog" aria-modal="true" aria-label="记忆卡" tabindex="-1" hidden></div>
+
+        <div id="pveil" class="pveil" role="dialog" aria-modal="true" aria-label="回望卡片" tabindex="-1" hidden>
+          <figure class="poster"><img id="posterImg" alt="回望卡片"></figure>
+          <div class="poster__bar">
+            <a id="posterDl" class="btn-primary" download="paymory.png">保存图片</a>
+            <button id="posterX" class="btn-ghost">收起</button>
+          </div>
+        </div>
+
+        <div id="toast" class="toast" role="status" aria-live="polite"></div>
+        <div id="pwaUpdate" class="pwa-update" role="status" aria-live="polite" hidden>
+          <span>新版本好了</span>
+          <button id="pwaRefresh" class="pwa-update__btn pressable" type="button">刷新看看</button>
+        </div>
+
+        <div class="statusbar">
+          <span id="clock">9:41</span>
+          <span class="statusbar__r" aria-hidden="true">
+            <svg viewBox="0 0 19 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+            <svg viewBox="0 0 18 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.5a11 11 0 0 1 15 0M4.3 7.5a7 7 0 0 1 9.4 0M7.1 10.3a3 3 0 0 1 3.8 0"/><circle cx="9" cy="12" r="1" fill="currentColor" stroke="none"/></svg>
+            <svg viewBox="0 0 27 13" fill="none"><rect x=".8" y=".8" width="22" height="11.4" rx="3.2" stroke="currentColor" stroke-opacity=".45" stroke-width="1.2"/><rect x="2.6" y="2.6" width="17" height="7.8" rx="1.8" fill="currentColor"/><path d="M24.6 4.4v4.2c1.2-.3 1.8-1.1 1.8-2.1s-.6-1.8-1.8-2.1z" fill="currentColor" fill-opacity=".45"/></svg>
+          </span>
+        </div>
+        <div class="island" aria-hidden="true"></div>
+      </div>
+    </div>
+  </div>
+
+  <noscript><p style="color:#EFE4CE;text-align:center;padding:24px">这本本子需要开启 JavaScript 才能翻。</p></noscript>
+
+  <script src="js/db.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/stickers.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/motion.js"></script>
+  <script src="js/sanctuary.js"></script>
+  <script src="js/launch.js"></script>
+  <script src="js/pwa.js"></script>
+  <script src="js/main.js"></script>
+  <!-- 氛围层 defer：与 HTML 并行下载、不阻塞启动脚本（readyAt 不等它），解析在 DOMContentLoaded 前完成 -->
+  <script src="js/atmosphere.js" defer></script>
+</body>
+</html>
