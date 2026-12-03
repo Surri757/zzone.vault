@@ -1,0 +1,22 @@
+{
+ "display": {
+  "file": "cover-display.woff2",
+  "bytes": 7304,
+  "chars": "Welcome to Ninglo's World. 以墨观势 · 驭数入墨",
+  "glyphs": 27,
+  "axes": [
+   "wght:200-900"
+  ],
+  "version": "Version 2.003-H1;hotconv 1.1.1;makeotfexe 2.6.0"
+ },
+ "sans": {
+  "file": "cover-sans.woff2",
+  "bytes": 7136,
+  "chars": "Ninglo · Vault of Ink Enter Replay Sound 0123456789 / modules →",
+  "glyphs": 53,
+  "axes": [
+   "wght:100-900"
+  ],
+  "version": "Version 2.004-H2;hotconv 1.0.118;makeotfexe 2.5.65603"
+ }
+}

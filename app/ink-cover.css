@@ -1,0 +1,534 @@
+/* ============================================================
+   「墨」入场封面（首页 /）
+   夜宣水墨：碳黑底 + 宣纸色墨；圆角 ≤ 8px；字距一律显式书写（全局归零）；
+   图标只用 Lucide；无粒子 / 故障风 / 霓虹渐变 / 多层视差。
+   ============================================================ */
+
+@font-face {
+  font-family: "ZZ Cover Display";
+  src: url("/cover/fonts/cover-display.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "ZZ Cover Sans";
+  src: url("/cover/fonts/cover-sans.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+
+.ink-cover {
+  --ic-carbon: var(--ink-carbon);
+  --ic-paper: var(--ink-paper);
+  --ic-muted: var(--ink-paper-muted);
+  --ic-faint: var(--ink-paper-faint);
+  --ic-gold: var(--ink-gold);
+  --ic-jade: var(--ink-jade);
+  --ic-display: "ZZ Cover Display", var(--ink-font-display);
+  --ic-sans: "ZZ Cover Sans", var(--ink-font-sans);
+  --ic-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ic-soft: cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* 镜面高光是光不是色板：与着色器里的高光同一个值 */
+  --ic-spec: #fffaf0;
+
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  isolation: isolate;
+  background: var(--ic-carbon);
+  color: var(--ic-paper);
+  font-family: var(--ic-sans);
+}
+
+.ic-stage {
+  position: absolute;
+  inset: 0;
+  background: var(--ic-carbon);
+  transform-origin: 50% 50%;
+}
+
+/* 纸纹：纯色 + 遮罩。不用 background-image —— 整屏图会成为 LCP 候选，LCP 必须由 DOM 文本承载 */
+.ic-paper {
+  position: absolute;
+  inset: 0;
+  background-color: var(--ic-paper);
+  opacity: 0.07;
+  -webkit-mask-image: url("/cover/paper.webp");
+  mask-image: url("/cover/paper.webp");
+  -webkit-mask-size: 512px 512px;
+  mask-size: 512px 512px;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  pointer-events: none;
+}
+
+.ic-ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* 退到静态终态图时画布淡出、终态图淡入（交叉），不是硬切 */
+.no-gl .ic-ink {
+  opacity: 0;
+  transition: opacity 0.25s linear;
+}
+
+/* 降级终态图：锚在标题盒上（-0.32em），无 JS 时它就是完整封面 */
+.ic-wash {
+  position: absolute;
+  left: -0.32em;
+  top: -0.32em;
+  width: calc(100% + 0.64em);
+  height: calc(100% + 0.64em);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-image: url("/cover/wash-desktop.webp");
+  pointer-events: none;
+}
+
+.js .ic-wash {
+  display: none;
+}
+
+.js.no-gl .ic-wash {
+  display: block;
+}
+
+.ic-content {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6vw 7vh;
+  text-align: center;
+}
+
+.ic-eyebrow {
+  margin: 0 0 clamp(18px, 3vh, 34px);
+  font: 600 13px/1 var(--ic-sans);
+  letter-spacing: 0.02em;
+  color: var(--ic-muted);
+  white-space: nowrap;
+}
+
+.ic-title-wrap {
+  position: relative;
+  font-family: var(--ic-display);
+  font-weight: 500;
+  font-size: clamp(64px, 10.4vw, 200px);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.ic-title {
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--ic-paper);
+}
+
+.ic-title .ic-line,
+.ic-sheen .ic-line {
+  display: block;
+}
+
+.ic-title .ic-w,
+.ic-sheen .ic-w {
+  display: inline;
+}
+
+/* 侧光扫过字面：同一道光带在标题上的响应（与着色器里的光带同一条斜线） */
+.ic-sheen {
+  position: absolute;
+  inset: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(
+    109deg,
+    rgba(255, 250, 240, 0) 0,
+    rgba(255, 250, 240, 0) calc(var(--ic-lx, -40%) - 13%),
+    rgba(255, 250, 240, var(--ic-sheen, 0)) calc(var(--ic-lx, -40%) - 2%),
+    rgba(255, 250, 240, var(--ic-sheen, 0)) calc(var(--ic-lx, -40%) + 2%),
+    rgba(255, 250, 240, 0) calc(var(--ic-lx, -40%) + 13%),
+    rgba(255, 250, 240, 0) 100%
+  );
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.ic-sub {
+  margin: clamp(20px, 3.4vh, 40px) 0 0;
+  padding-left: 0.3em;
+  font: 400 16px/1.3 var(--ic-display);
+  letter-spacing: 0.3em;
+  color: var(--ic-muted);
+  white-space: nowrap;
+}
+
+.ic-enter-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: clamp(40px, 7vh, 76px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.ic-enter {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 1px solid var(--ink-line-strong);
+  border-radius: 4px;
+  padding: 14px 38px;
+  font: 600 14px/1 var(--ic-sans);
+  letter-spacing: 0.02em;
+  color: var(--ic-paper);
+  cursor: pointer;
+  transition: border-color 0.22s var(--ic-ease), color 0.22s var(--ic-ease), background-color 0.22s var(--ic-ease);
+}
+
+.ic-enter:hover,
+.ic-enter:focus-visible {
+  border-color: var(--ic-gold);
+  color: var(--ic-gold);
+}
+
+.ic-enter:active {
+  background-color: color-mix(in srgb, var(--ic-gold) 12%, transparent);
+}
+
+.ic-enter:focus-visible,
+.ic-replay:focus-visible,
+.ic-sound:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ic-paper) 80%, transparent);
+  outline-offset: 3px;
+}
+
+/* 落款：线条猫（造型逐笔移植自现有封面组件） */
+.ic-sign {
+  --ic-s: 0.571;
+  position: absolute;
+  right: clamp(24px, 6vw, 88px);
+  bottom: clamp(36px, 7vh, 76px);
+  width: calc(104px * var(--ic-s));
+  height: calc(141px * var(--ic-s));
+  pointer-events: none;
+}
+
+.ic-cat {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ic-cat path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ic-cat .d {
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 0;
+}
+
+.ic-cat .rule {
+  stroke-width: 1.7;
+  opacity: 0.5;
+}
+
+.ic-cat .rule-lit {
+  stroke-width: 2.6;
+  opacity: 0;
+}
+
+.ic-cat .soft {
+  opacity: 0.16;
+}
+
+.ic-cat .thin {
+  opacity: 0.92;
+}
+
+/* 湿锋：笔画推进时头部一段更亮（与墨层的湿墨镜面高光同一套光） */
+.ic-cat .front {
+  stroke: var(--ic-spec);
+  opacity: 0;
+}
+
+.ic-cat .vol {
+  fill: var(--ic-paper);
+  stroke: none;
+  opacity: 0.06;
+}
+
+.ic-cat .iris-n {
+  fill: var(--ic-jade);
+}
+
+.ic-cat .iris-f {
+  fill: var(--ic-gold);
+}
+
+.ic-cat .pupil {
+  fill: var(--ic-carbon);
+}
+
+.ic-cat .glint {
+  fill: var(--ic-spec);
+  opacity: 0.85;
+}
+
+/* 胶片颗粒：独立 DOM 层，256 瓦片 + transform 步进；同样用遮罩，不进 LCP */
+.ic-grain {
+  position: absolute;
+  inset: -128px;
+  z-index: 5;
+  background-color: var(--ic-paper);
+  opacity: 0.035;
+  -webkit-mask-image: url("/cover/grain.webp");
+  mask-image: url("/cover/grain.webp");
+  -webkit-mask-size: 256px 256px;
+  mask-size: 256px 256px;
+  pointer-events: none;
+}
+
+.ic-ctl {
+  position: absolute;
+  left: clamp(20px, 6vw, 84px);
+  bottom: clamp(32px, 7vh, 72px);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ic-replay,
+.ic-sound {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  font: 400 12px/1 var(--ic-sans);
+  letter-spacing: 0.02em;
+  color: var(--ic-faint);
+  cursor: pointer;
+  transition: color 0.22s var(--ic-ease);
+}
+
+.ic-replay:hover,
+.ic-replay:focus-visible,
+.ic-sound:hover,
+.ic-sound:focus-visible,
+.ic-sound[aria-pressed="true"] {
+  color: var(--ic-paper);
+}
+
+.ic-replay svg,
+.ic-sound svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Enter 之后的承接：落款线向左延伸，把「未完成」交给下一步 */
+.ic-handoff {
+  position: absolute;
+  left: 0;
+  top: var(--ic-handoff-y, 86%);
+  width: var(--ic-handoff-x, 60%);
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(229, 221, 202, 0) 0%,
+    color-mix(in srgb, var(--ic-paper) 46%, transparent) 34%,
+    color-mix(in srgb, var(--ic-paper) 46%, transparent) 100%
+  );
+  transform-origin: 100% 50%;
+  transform: scaleX(0);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ink-cover.is-exiting .ic-handoff {
+  transform: scaleX(1);
+  opacity: 1;
+  transition: transform 1.02s var(--ic-ease) 0.42s, opacity 0.3s ease-out 0.42s;
+}
+
+.ink-cover.is-leaving .ic-handoff {
+  opacity: 0;
+  transition: opacity 0.3s ease-in;
+}
+
+.ink-cover.is-exiting .ic-ink,
+.ink-cover.is-exiting .ic-title-wrap,
+.ink-cover.is-exiting .ic-eyebrow,
+.ink-cover.is-exiting .ic-sub,
+.ink-cover.is-exiting .ic-enter-wrap,
+.ink-cover.is-exiting .ic-sign,
+.ink-cover.is-exiting .ic-ctl,
+.ink-cover.is-exiting .ic-grain {
+  opacity: 0;
+  transition: opacity 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ink-cover.is-leaving .ic-stage {
+  opacity: 0;
+  transition: opacity 0.3s ease-in;
+}
+
+/* —— 有 JS：首帧近空白 —— */
+.js .ic-title {
+  -webkit-mask-image: radial-gradient(circle at 50% 42%, transparent 0, transparent 0);
+  mask-image: radial-gradient(circle at 50% 42%, transparent 0, transparent 0);
+}
+
+.js .ic-eyebrow,
+.js .ic-sub,
+.js .ic-enter-wrap {
+  opacity: 0;
+}
+
+.js .ic-enter-wrap,
+.js .ic-replay {
+  visibility: hidden;
+}
+
+.js .ic-replay {
+  opacity: 0;
+}
+
+.js .ic-cat .d {
+  stroke-dashoffset: 1;
+  visibility: hidden;
+}
+
+.js .ic-cat .f {
+  opacity: 0;
+}
+
+.js .ic-grain {
+  opacity: 0.07;
+}
+
+/* —— 减少动态效果：直接终态 —— */
+.rm .ic-title {
+  -webkit-mask-image: none;
+  mask-image: none;
+  opacity: 1;
+}
+
+.rm .ic-eyebrow,
+.rm .ic-sub,
+.rm .ic-enter-wrap,
+.rm .ic-replay {
+  opacity: 1;
+  visibility: visible;
+}
+
+.rm .ic-cat .d {
+  stroke-dashoffset: 0;
+  visibility: visible;
+}
+
+.rm .ic-cat .f {
+  opacity: 1;
+}
+
+.rm .ic-cat .vol {
+  opacity: 0.06;
+}
+
+.rm .ic-grain {
+  opacity: 0.035;
+}
+
+.rm .ic-handoff {
+  display: none;
+}
+
+@media (max-width: 699px) {
+  .ic-content {
+    padding: 0 14px 7vh;
+  }
+
+  .ic-title-wrap {
+    font-size: clamp(60px, 15.6vw, 88px);
+    letter-spacing: -0.035em;
+  }
+
+  .ic-title .ic-w.ic-b,
+  .ic-sheen .ic-w.ic-b {
+    display: block;
+  }
+
+  .ic-eyebrow {
+    font-size: 12px;
+  }
+
+  .ic-sub {
+    font-size: 15px;
+    letter-spacing: 0.28em;
+    padding-left: 0.28em;
+  }
+
+  .ic-sign {
+    --ic-s: 0.464;
+  }
+
+  .ic-wash {
+    background-image: url("/cover/wash-mobile.webp");
+  }
+}
+
+@media (max-width: 380px) {
+  .ic-title-wrap {
+    font-size: clamp(60px, 17vw, 68px);
+  }
+
+  .ic-title .ic-w.ic-a,
+  .ic-sheen .ic-w.ic-a {
+    display: block;
+  }
+
+  .ic-wash {
+    background-image: url("/cover/wash-narrow.webp");
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ic-enter,
+  .ic-replay,
+  .ic-sound {
+    transition: none;
+  }
+
+  .ink-cover.is-exiting .ic-handoff {
+    display: none;
+  }
+}

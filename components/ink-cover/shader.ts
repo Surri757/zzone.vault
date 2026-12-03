@@ -1,0 +1,206 @@
+/**
+ * 「墨」入场着色器（WebGL1，手写零依赖）。
+ *
+ * 两遍：
+ *   1. INK  —— 墨的模拟：毛细渗透（各向异性前沿 + 纸纤维）、水渍边、三道水痕、
+ *              收束成字；输出 密度 / 湿度 / 浓度 / 实墨 四通道到离屏纹理。
+ *   2. COMP —— 镜头与材质：景深（圆盘核模糊）、云母闪点的焦外圆盘、
+ *              湿墨镜面高光（随干涸退去）、纸面各向异性高光、墨分五色与冷暖。
+ */
+
+export const VS = "attribute vec2 aPos;varying vec2 vUv;void main(){vUv=aPos*0.5+0.5;gl_Position=vec4(aPos,0.0,1.0);}";
+
+const NOISE = [
+  "float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }",
+  "float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);",
+  "  return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), u.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), u.x), u.y); }",
+  "float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++){ s += a * vnoise(p); p = p * 2.02 + vec2(19.7, 7.3); a *= 0.5; } return s / 0.9375; }",
+  "float gs(float x){ return exp(-x*x); }"
+].join("\n");
+
+export const FS_INK = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform vec2 uRes, uC, uAB;",
+  "uniform float uBloom, uImpact, uGlyphK, uSharp, uConv, uRecede, uFocus, uAniso, uWet;",
+  "uniform float uDropY, uDropA, uDropR, uDropS;",
+  "uniform vec4 uGRect;",
+  "uniform sampler2D uGlyph, uPaper;",
+  "uniform float uPaperScale, uPaperMean, uPaperStd;",
+  NOISE,
+  /* 平滑的纤维主方向（顺着帘纹）：毛细前沿沿这个方向跑得更快 */
+  "vec2 fiberDir(vec2 p){ float a = 0.16 * sin(p.x * 0.0042 + 0.7) + 0.11 * sin(p.y * 0.0061 + 1.9); return vec2(cos(a), sin(a)); }",
+  "void main(){",
+  "  vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uRes;",
+  "  vec2 q = (p - uC) / uAB;",
+  "  float rad = length(q);",
+  "  vec2 dir = q / max(rad, 1e-4);",
+  "  vec2 guv = (p - uGRect.xy) / uGRect.zw;",
+  "  bool inG = guv.x > 0.0 && guv.x < 1.0 && guv.y > 0.0 && guv.y < 1.0;",
+  /* 纸面高度场：纤维束在高处更吸水，羽化顺着纤维走 */
+  "  float ph = texture2D(uPaper, p / uPaperScale).a;",
+  "  float hn = (ph - uPaperMean) / uPaperStd;",
+  "  float dropA = 0.0;",
+  "  if (uDropA > 0.001) {",
+  "    vec2 dq = p - vec2(uC.x, uDropY);",
+  "    float up = clamp(-dq.y / (uDropR * uDropS), 0.0, 1.0);",
+  "    float wd = uDropR * (1.0 - 0.78 * up * up);",
+  "    float hh = dq.y < 0.0 ? uDropR * uDropS : uDropR;",
+  "    float dd2 = length(vec2(dq.x / max(wd, 0.01), dq.y / hh));",
+  "    dropA = (1.0 - smoothstep(0.7, 1.0, dd2)) * uDropA;",
+  "  }",
+  "  if (rad > 2.2 && !inG && dropA < 0.001) { gl_FragColor = vec4(0.0); return; }",
+  /* 洇开：域扭曲 + 瓣 + 中频 + 各向异性前沿 */
+  "  vec2 wq = q + 0.12 * (vec2(fbm(q * 1.5 + 2.3), fbm(q * 1.5 + 8.1)) - 0.5);",
+  "  float dd0 = length(wq);",
+  "  float along = dot(dir, fiberDir(p));",
+  "  float aniso = 1.0 + uAniso * (along * along * 2.0 - 0.62);",
+  "  float dd = dd0 / max(aniso, 0.25);",
+  "  float lobes = fbm(q * 2.3 + 5.0);",
+  "  float med = fbm(q * 7.0 + 13.0);",
+  "  float str = smoothstep(0.35, 1.25, hn);",
+  "  float fine = vnoise(p * 0.85) * 2.0 - 1.0;",
+  "  float det = mix(1.0, 0.55, uFocus);",
+  "  float r = uBloom;",
+  "  float edge = r - dd - 0.26 * (lobes - 0.5) - 0.06 * (med - 0.5) - 0.030 * hn + 0.05 * str;",
+  /* 定边（墨渍本体）+ 顺着纤维伸出去的羽化晕 */
+  "  float body = smoothstep(0.0, 0.045, edge + 0.018 * hn + 0.012 * fine);",
+  "  float fringe = smoothstep(-0.20, 0.03, edge + det * (0.05 * hn + 0.16 * str + 0.03 * fine)) * 0.36 * smoothstep(0.0, 0.25, r);",
+  "  float cov = body * 0.72 + fringe * (1.0 - body * 0.72);",
+  "  float inner = 0.60 + 0.26 * (lobes - 0.5) + 0.16 * (med - 0.5) + det * (0.05 * hn + 0.14 * str + 0.05 * fine);",
+  "  float wetCore = gs(dd / (0.28 * r + 0.04)) * 0.32 + gs(dd / (0.62 * r + 0.05)) * 0.16;",
+  /* 水渍边：墨粒迁移到湿前沿留下一道细亮边，内侧被吸淡 */
+  "  float stain = smoothstep(0.0, 0.010, edge) * (1.0 - smoothstep(0.010, 0.042, edge));",
+  "  float rim = stain * 0.34 + gs((edge - 0.035) / 0.028) * 0.16;",
+  "  float depleted = 1.0 - 0.18 * smoothstep(0.035, 0.10, edge) * (1.0 - smoothstep(0.10, 0.26, edge));",
+  /* 三道水痕 */
+  "  float t1 = dd + 0.07 * (lobes - 0.5);",
+  "  float t2 = dd + 0.09 * (med - 0.5);",
+  "  float t3 = dd + 0.05 * (lobes - 0.5) + 0.06 * (med - 0.5);",
+  "  float tide = gs((t1 - 0.40 * r) / (0.016 + 0.03 * (1.0 - r))) * 0.10",
+  "             + gs((t2 - 0.68 * r) / (0.014 + 0.03 * (1.0 - r))) * 0.08",
+  "             + gs((t3 - 0.90 * r) / (0.012 + 0.02 * (1.0 - r))) * 0.06;",
+  "  float dens = cov * max((inner + wetCore + tide) * depleted + rim, 0.0) * smoothstep(0.0, 0.03, r);",
+  /* 收束：外圈退，墨往字形里聚 */
+  "  vec4 g = texture2D(uGlyph, guv);",
+  "  float halo = mix(g.g, g.b, 0.6);",
+  "  float haloDens = halo * (1.05 + 0.18 * hn + 0.45 * str + 0.40 * (med - 0.5)) * mix(1.0, 0.55, smoothstep(0.3, 1.3, dd));",
+  "  float outer = 1.0 - 0.92 * smoothstep(0.30, 1.05, dd) * uConv;",
+  "  float wash = mix(dens * outer, haloDens * 1.05, uConv);",
+  /* 显影：字形覆盖率做阈值过渡，浓处先出字，笔画带墨毛边 */
+  "  float field = mix(g.g, g.r, uSharp);",
+  "  float wob = vnoise(p * 0.21) * 2.0 - 1.0;",
+  "  float gn = 0.09 * hn + 0.12 * str + (med - 0.5) * 0.20 + wob * 0.13;",
+  "  float near = smoothstep(0.15, 1.05, dd);",
+  "  float thr = mix(0.66, 0.44, uGlyphK) + 0.34 * near * (1.0 - uGlyphK);",
+  "  float glyphInk = smoothstep(thr - 0.06, thr + 0.06, field + gn * (1.0 - 0.65 * uSharp)) * uGlyphK;",
+  "  float imp = uImpact * gs(length(p - uC) / (uDropR * 2.4)) * 0.55;",
+  "  float solid = max(glyphInk, max(imp, dropA));",
+  /* 浓度（墨分五色）与湿度：浓处干得慢 */
+  "  float tone = clamp(max(wash / 0.62, solid), 0.0, 1.0);",
+  "  float wet = clamp(tone * (1.0 - uWet * (1.0 - 0.62 * tone)), 0.0, 1.0);",
+  "  gl_FragColor = vec4(clamp(wash, 0.0, 1.0), wet, tone, clamp(solid, 0.0, 1.0));",
+  "}"
+].join("\n");
+
+export const FS_COMP = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform vec2 uRes, uC;",
+  "uniform sampler2D uInk, uPaper, uFleck;",
+  "uniform vec2 uOff[12];",
+  "uniform float uDefocus, uLightX, uLightW, uLightK, uRecede, uSharp, uFade;",
+  "uniform float uPaperScale, uPaperMean, uPaperStd, uFleckCell, uFleckN;",
+  "uniform vec3 uTone0, uTone1, uTone2, uTone3, uTone4, uWarm, uCool;",
+  NOISE,
+  /* 墨分五色：清 → 淡 → 重 → 浓 → 焦 */
+  "vec3 toneColor(float t){",
+  "  vec3 c = mix(uTone0, uTone1, smoothstep(0.04, 0.26, t));",
+  "  c = mix(c, uTone2, smoothstep(0.26, 0.50, t));",
+  "  c = mix(c, uTone3, smoothstep(0.50, 0.74, t));",
+  "  c = mix(c, uTone4, smoothstep(0.74, 0.97, t));",
+  "  return c;",
+  "}",
+  "void main(){",
+  "  vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uRes;",
+  /* 景深：墨层退到焦外后做圆盘核模糊 */
+  "  float rad = uDefocus * 2.6;",
+  "  vec4 acc = vec4(0.0);",
+  "  for (int i = 0; i < 12; i++) { acc += texture2D(uInk, vUv + uOff[i] * rad / uRes); }",
+  "  vec4 ink = acc / 12.0;",
+  "  float washA = mix(0.50, 0.15, uRecede);",
+  "  float glyphA = mix(0.92, 0.86, uSharp) * (1.0 - uRecede);",
+  "  float a = max(ink.r * washA, ink.a * glyphA);",
+  "  vec3 col = toneColor(ink.b);",
+  /* 冷暖：低频噪声把墨色往金（暖）或青玉（冷）偏一点 */
+  "  float wc = vnoise(p * 0.0045 + 7.7);",
+  "  col = mix(col, col * mix(uCool, uWarm, wc), 0.55);",
+  /* 纸面材质：高度场梯度 → 纤维切向 */
+  "  vec2 puv = p / uPaperScale;",
+  "  float ph = texture2D(uPaper, puv).a;",
+  "  float hx = texture2D(uPaper, puv + vec2(1.0 / uPaperScale, 0.0)).a - ph;",
+  "  float hy = texture2D(uPaper, puv + vec2(0.0, 1.0 / uPaperScale)).a - ph;",
+  "  float micro = (ph - uPaperMean) / uPaperStd;",
+  "  float microC = clamp(0.5 + 0.38 * micro, 0.0, 1.0);",
+  /* 侧光带（唯一的一次光） */
+  "  float bx = p.x + (p.y - uC.y) * 0.35;",
+  "  float band = exp(-pow((bx - uLightX) / uLightW, 2.0)) * uLightK;",
+  /* 纸面各向异性高光：纤维起伏的微法线与侧光成镜面反射 —— 亮线顺着纤维走 */
+  "  vec3 N = normalize(vec3(-hx * 6.0, -hy * 6.0, 1.0));",
+  "  vec3 Ld = normalize(vec3(0.92, -0.32, 0.62));",
+  "  vec3 H = normalize(Ld + vec3(0.0, 0.0, 1.0));",
+  "  float aniso = pow(max(0.0, dot(N, H)), 26.0);",
+  "  float paperSpec = band * (aniso * 0.9 * (0.35 + 0.65 * microC) + 0.10 * microC);",
+  /* 湿墨镜面高光：随干涸（uWet）退去 */
+  "  float wet = ink.g;",
+  "  float wetSpec = band * pow(wet, 1.35) * (0.55 + 0.45 * microC) * 1.6;",
+  "  float ambient = 0.045 * wet * microC;",
+  /* 云母闪点：受光成亮点，退到焦外成圆盘 */
+  "  float fleck = 0.0;",
+  "  if (uLightK > 0.002) {",
+  "    vec2 cell = floor(p / uFleckCell);",
+  "    for (int j = -1; j <= 1; j++) {",
+  "      for (int i = -1; i <= 1; i++) {",
+  "        vec2 c2 = cell + vec2(float(i), float(j));",
+  "        vec4 f = texture2D(uFleck, (mod(c2, uFleckN) + 0.5) / uFleckN);",
+  "        if (f.a > 0.02) {",
+  "          vec2 fc = (c2 + f.rg) * uFleckCell;",
+  "          float d = length(p - fc);",
+  "          float R = mix(0.75, 4.4, uDefocus) * (0.55 + 0.9 * f.b);",
+  "          float disc = 1.0 - smoothstep(R - 0.7, R + 0.15, d);",
+  "          float ring = mix(1.0, 0.72 + 0.5 * smoothstep(R * 0.5, R, d), uDefocus);",
+  "          fleck += f.a * disc * ring;",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
+  "  float fleckLight = fleck * (band * 2.2 + 0.08 * uLightK);",
+  "  float specA = paperSpec + wetSpec + ambient + fleckLight;",
+  "  float totalA = clamp(a + specA * (1.0 - a), 0.0, 1.0) * uFade;",
+  "  vec3 outCol = (col * a + vec3(1.0, 0.98, 0.94) * specA) / max(totalA, 1e-4);",
+  "  float dith = (hash(p) - 0.5) / 255.0;",
+  "  gl_FragColor = vec4((outCol + dith) * totalA, totalA);",
+  "}"
+].join("\n");
+
+export const INK_U = [
+  "uRes", "uC", "uAB", "uBloom", "uImpact", "uGlyphK", "uSharp", "uConv", "uRecede", "uFocus", "uAniso", "uWet",
+  "uDropY", "uDropA", "uDropR", "uDropS", "uGRect", "uGlyph", "uPaper", "uPaperScale", "uPaperMean", "uPaperStd"
+];
+
+export const COMP_U = [
+  "uRes", "uC", "uInk", "uPaper", "uFleck", "uOff", "uDefocus", "uLightX", "uLightW", "uLightK", "uRecede", "uSharp", "uFade",
+  "uPaperScale", "uPaperMean", "uPaperStd", "uFleckCell", "uFleckN",
+  "uTone0", "uTone1", "uTone2", "uTone3", "uTone4", "uWarm", "uCool"
+];
+
+/** 12 点黄金角圆盘核（单位圆内），景深模糊用 */
+export const DISC12 = (() => {
+  const out: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    const a = i * 2.39996323;
+    const r = Math.sqrt((i + 0.5) / 12);
+    out.push(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  return out;
+})();

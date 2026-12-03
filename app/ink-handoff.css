@@ -1,0 +1,55 @@
+/* ============================================================
+   封面「墨」的承接：Enter 之后把落款线交给大厅。
+   html.ink-handoff 由封面在 router.push("/modules") 之前打上；
+   只在 /modules 引入，所以不影响其它页面。
+   ============================================================ */
+
+html.ink-handoff .hall-inner::before {
+  content: "";
+  position: absolute;
+  left: 1.5rem;
+  right: 1.5rem;
+  top: clamp(2.6rem, 6vh, 4.2rem);
+  height: 1px;
+  background: linear-gradient(90deg, rgba(229, 221, 202, 0) 0%, rgba(229, 221, 202, 0.42) 18%, rgba(229, 221, 202, 0.42) 100%);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  opacity: 0;
+  pointer-events: none;
+  animation: ink-handoff-draw 900ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+
+@keyframes ink-handoff-draw {
+  from {
+    transform: scaleX(0);
+    opacity: 0;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+html.ink-handoff .hall-back,
+html.ink-handoff .hall-kicker,
+html.ink-handoff .hall-title,
+html.ink-handoff .hall-sub,
+html.ink-handoff .hall-line {
+  animation-delay: calc(var(--d, 0ms) + 140ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.ink-handoff .hall-inner::before {
+    animation: none;
+    transform: none;
+    opacity: 1;
+  }
+
+  html.ink-handoff .hall-back,
+  html.ink-handoff .hall-kicker,
+  html.ink-handoff .hall-title,
+  html.ink-handoff .hall-sub,
+  html.ink-handoff .hall-line {
+    animation-delay: var(--d, 0ms);
+  }
+}
