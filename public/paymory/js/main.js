@@ -666,8 +666,23 @@
     // 等首屏用到的字体切片到了再显，否则会先闪一下系统楷体
     const waitEls = [...doc.querySelectorAll('.screen, .brand, .desk')];
     waitEls.forEach((el) => el.classList.add('is-font-wait'));
-    M.observe(c.el);
     doc.documentElement.classList.add('is-ready');
+    // 片头：光起 → 纸现 → 一句话落定 → 交还本子。一次性；?overture=1 强制重看，?overture=0 关掉；
+    // 自动化测试默认不播（除非强制），减少动态不播。播完摘类并记一次，下次不再播。
+    const qs = new URLSearchParams(location.search);
+    let seen = !!(PM.meta && PM.meta.overtureSeen);
+    try { seen = seen || sessionStorage.getItem('paymory-overture') === '1'; } catch (e) { /* 隐私模式下没有 sessionStorage */ }
+    const playOverture = qs.get('overture') !== '0' && !M.reduced() && (qs.get('overture') === '1' || (!seen && !navigator.webdriver));
+    if (playOverture) {
+      doc.documentElement.classList.add('is-overture');
+      setTimeout(() => M.observe(c.el), 1300);   // 纸现之后才让便签落定，片头期间纸是空的
+      setTimeout(() => {
+        doc.documentElement.classList.remove('is-overture');
+        doc.documentElement.classList.add('ov-done');   // 启动关键帧已经由片头演过，不再重播
+        try { sessionStorage.setItem('paymory-overture', '1'); } catch (e) { /* 忽略 */ }
+        if (PM.launch) PM.launch.setMeta('overtureSeen', 1);
+      }, 2800);
+    } else M.observe(c.el);
     if (PM.state.seedWrite && PM.db && PM.db.available) {
       // 只 put 不 clear：即使这 400ms 里用户已经写了东西，也不会被播种覆盖
       setTimeout(() => {

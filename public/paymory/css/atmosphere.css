@@ -28,7 +28,34 @@ html.is-ready .desk-photo, html.is-ready .desk-slip { animation: atmoRise .7s va
 html.is-ready .screen { animation: atmoSettle .6s var(--ease-out) backwards; }
 @keyframes atmoBloom { from { opacity: 0; } }
 @keyframes atmoRise { from { opacity: 0; transform: translate3d(0, 14px, 0); } }
+/* 落定只用位移不用缩放：缩放会把 44px 触控目标短暂压到 44 以下，最坏数据闸门会报 small-target */
 @keyframes atmoSettle { from { transform: translate3d(0, 10px, 0); } }
+
+/* ---------- 片头：光起 → 纸现 → 一句话落定 → 交还本子（一次性，约 2.6 秒） ----------
+   一条时序、只用项目曲线、不叠第二层动作。播完由 main.js 摘掉 html.is-overture，
+   之后的入场照旧（便签落定、数字滚动）。 */
+html.is-overture.is-ready .stage__light { animation: ovLight .7s var(--ease-out) both; }
+html.is-overture.is-ready .screen { animation: ovPaper .8s var(--ease-out) .5s both; }
+html.is-overture.is-ready .brand,
+html.is-overture.is-ready .desk-photo,
+html.is-overture.is-ready .desk-slip { animation: none; }
+html.is-overture.is-ready .brand__logo { animation: ovLine .5s var(--ease-out) 1.1s both; }
+html.is-overture.is-ready .brand__tl { animation: ovLine .5s var(--ease-out) 1.45s both; }
+html.is-overture.is-ready .brand__index,
+html.is-overture.is-ready .brand__desc,
+html.is-overture.is-ready .brand__foot,
+html.is-overture.is-ready .desk,
+html.is-overture.is-ready .stage__word { animation: ovRest .6s var(--ease-out) 2.0s both; }
+@keyframes ovLight { from { opacity: 0; transform: scale(.92); } }
+@keyframes ovPaper { from { opacity: 0; transform: translate3d(0, 8px, 0); } }
+@keyframes ovLine { from { opacity: 0; transform: translate3d(0, 6px, 0); } }
+@keyframes ovRest { from { opacity: 0; } }
+/* 片头播完后不能再触发启动关键帧，否则光会再暗一次、纸签会再落一次 */
+html.ov-done.is-ready .stage__light,
+html.ov-done.is-ready .brand,
+html.ov-done.is-ready .desk-photo,
+html.ov-done.is-ready .desk-slip,
+html.ov-done.is-ready .screen { animation: none; }
 
 /* ---------- 主题滚动条：只给浏览器窗口这一条；本子与卷轴仍刻意隐藏。颜色走 tokens ---------- */
 html { scrollbar-width: thin; scrollbar-color: var(--cream-3) var(--night); }
