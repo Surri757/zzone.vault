@@ -822,10 +822,11 @@ export default function InkCover() {
 
     const glOk = initGL();
     if (!glOk) root.classList.add("no-gl");
-    const ready = Promise.race([
-      Promise.all([fontsReady, glOk ? loadTextures().catch(() => {}) : Promise.resolve()]),
-      new Promise((r) => setTimeout(r, 1500))
-    ]).then(() => {
+    /* 字体最多等 1.5 s；纸纹与闪点纹理最多等 4 s —— 慢连接上宁可晚一点开场，也不要静默降级成静态图 */
+    const after = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+    const fontsOk = Promise.race([fontsReady, after(1500)]);
+    const texOk = glOk ? Promise.race([loadTextures().catch(() => {}), after(4000)]) : Promise.resolve();
+    const ready = Promise.all([fontsOk, texOk]).then(() => {
       /* 纹理没赶上（超时或加载失败）：按无 WebGL 兜底，绝不留一块空画布 */
       if (glOk && (!paperTex || !fleckTex)) {
         gl = null;
