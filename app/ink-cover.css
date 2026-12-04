@@ -38,6 +38,13 @@
   inset: 0;
   overflow: hidden;
   overscroll-behavior: none;
+  /* 交互默认开（墨晕圆 + 朱印）：拖动是交互，不是滚动。禁掉平移 —— 否则横向拖动会被浏览器
+     当成「历史后退」手势把页面弄丢（线上实测拖 60% 屏宽就离开页面，overscroll-behavior 拦不住），
+     纵向分量占优的拖动还会被接管成滚动而发 pointercancel；保留双指缩放（无障碍）。
+     拖动也不再选中标题文字（鼠标拖过标题会拉出选区高亮，把效果盖住）。 */
+  touch-action: pinch-zoom;
+  -webkit-user-select: none;
+  user-select: none;
   isolation: isolate;
   background: var(--ic-carbon);
   color: var(--ic-paper);
@@ -75,6 +82,24 @@
   height: 100%;
   display: block;
   pointer-events: none;
+}
+
+/* 活猫画布：在标题 DOM 之上（猫要压住字、啃痕要盖住字），在颗粒层（5）与控件（6）之下。
+   落款时刻淡入；pointer-events: none 保证 Enter 与三个控件始终可点。 */
+.ic-cat-live {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ic-cat-live.is-on {
+  opacity: 1;
 }
 
 /* 退到静态终态图时画布淡出、终态图淡入（交叉），不是硬切 */
@@ -116,7 +141,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 0 6vw 7vh;
+  /* 安全区：刘海 / 灵动岛 / 底部横条都不压内容 */
+  padding: env(safe-area-inset-top) max(6vw, env(safe-area-inset-right)) calc(7vh + env(safe-area-inset-bottom)) max(6vw, env(safe-area-inset-left));
   text-align: center;
 }
 
@@ -197,7 +223,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: clamp(40px, 7vh, 76px);
+  bottom: max(clamp(40px, 7vh, 76px), calc(env(safe-area-inset-bottom) + 16px));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -230,7 +256,8 @@
 
 .ic-enter:focus-visible,
 .ic-replay:focus-visible,
-.ic-sound:focus-visible {
+.ic-sound:focus-visible,
+.ic-cat-toggle:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--ic-paper) 80%, transparent);
   outline-offset: 3px;
 }
@@ -239,8 +266,8 @@
 .ic-sign {
   --ic-s: 0.571;
   position: absolute;
-  right: clamp(24px, 6vw, 88px);
-  bottom: clamp(36px, 7vh, 76px);
+  right: max(clamp(24px, 6vw, 88px), calc(env(safe-area-inset-right) + 12px));
+  bottom: max(clamp(36px, 7vh, 76px), calc(env(safe-area-inset-bottom) + 12px));
   width: calc(104px * var(--ic-s));
   height: calc(141px * var(--ic-s));
   pointer-events: none;
@@ -328,8 +355,8 @@
 
 .ic-ctl {
   position: absolute;
-  left: clamp(20px, 6vw, 84px);
-  bottom: clamp(32px, 7vh, 72px);
+  left: max(clamp(20px, 6vw, 84px), calc(env(safe-area-inset-left) + 12px));
+  bottom: max(clamp(32px, 7vh, 72px), calc(env(safe-area-inset-bottom) + 12px));
   z-index: 6;
   display: flex;
   align-items: center;
@@ -337,7 +364,8 @@
 }
 
 .ic-replay,
-.ic-sound {
+.ic-sound,
+.ic-cat-toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -356,12 +384,21 @@
 .ic-replay:focus-visible,
 .ic-sound:hover,
 .ic-sound:focus-visible,
-.ic-sound[aria-pressed="true"] {
+.ic-sound[aria-pressed="true"],
+.ic-cat-toggle:hover:not(:disabled),
+.ic-cat-toggle:focus-visible,
+.ic-cat-toggle[aria-pressed="true"] {
   color: var(--ic-paper);
 }
 
+.ic-cat-toggle:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
 .ic-replay svg,
-.ic-sound svg {
+.ic-sound svg,
+.ic-cat-toggle svg {
   width: 13px;
   height: 13px;
 }
@@ -486,6 +523,54 @@
   display: none;
 }
 
+/* 朱印（?ix=seal）：按下处渗开一枚极淡朱痕，松开后定住并淡到很淡；纸纹遮罩给不规则墨边 */
+.ic-seal {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 104px;
+  height: 104px;
+  margin: -52px 0 0 -52px;
+  border-radius: 6px;
+  background: var(--ink-cinnabar);
+  opacity: 0;
+  transform: scale(0.18);
+  pointer-events: none;
+  -webkit-mask-image: url("/cover/paper.webp");
+  mask-image: url("/cover/paper.webp");
+  -webkit-mask-size: 200px 200px;
+  mask-size: 200px 200px;
+}
+
+.ic-seal.is-on {
+  opacity: 0.36;
+  transform: scale(1);
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease-out;
+}
+
+.ic-seal.is-settled {
+  opacity: 0;
+  transform: scale(1.06);
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 1.4s ease-in 0.25s;
+}
+
+/* 触控端：命中区不小于 44px（iPad 与手机），不依赖 hover */
+@media (pointer: coarse) {
+  .ic-enter {
+    min-height: 44px;
+    min-width: 88px;
+    padding: 14px 44px;
+  }
+
+  .ic-replay,
+  .ic-sound,
+  .ic-cat-toggle {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 12px 14px;
+  }
+}
+
 @media (max-width: 699px) {
   .ic-content {
     padding: 0 14px 7vh;
@@ -513,6 +598,14 @@
 
   .ic-sign {
     --ic-s: 0.464;
+  }
+
+  /* 窄屏：底部只留 Enter（主操作）与落款猫；Replay / Sound 移到左上角，
+     否则两个 44px 触控目标会与居中的 Enter 相撞（实测 320/375/390/412 都会重叠） */
+  .ic-ctl {
+    top: max(12px, calc(env(safe-area-inset-top) + 8px));
+    bottom: auto;
+    left: max(12px, calc(env(safe-area-inset-left) + 8px));
   }
 
   .ic-wash {

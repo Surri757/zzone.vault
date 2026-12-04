@@ -49,6 +49,20 @@ export interface Layout {
   blobs: Blob[];
 }
 
+/** 变体：0=线上现状；1=只加全片连续镜头；2=再加长尾衔接；3=完整版（空缺段丰富）；4=完整版+各动作起势 100 ms 缓入 */
+let VARIANT = 0;
+export function setVariant(v: number) {
+  VARIANT = v < 0 ? 0 : v > 4 ? 4 : v | 0;
+}
+export function getVariant(): number {
+  return VARIANT;
+}
+/** 五次多项式：起止速度与加速度都为 0 —— 不从静止硬起，也不从运动硬停 */
+function smoother(x: number): number {
+  const t = clamp(x, 0, 1);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
 export const CFG = {
   full: {
     mode: "full",
@@ -67,6 +81,8 @@ export const CFG = {
   cam: { drop: 0.002, bloom: 0.006, conv: 0.006, light: 0.003, recede: 0.003 },
   /** 呼吸：极轻的镜头起伏（幅度 0.12%、周期 2.4 s），与动作同拍 —— 静默期冻结，画面逐像素不变 */
   breath: { amp: 0.0012, period: 2.4 },
+  /** 变体 1+：全片只做一次缓慢连续的推近（5.6 s 内 2.5%，在着色器里），不分段停 */
+  camTotal: 0.025,
   bloomR0: 0.035,
   bloomA: 0.3,
   bloomB: 0.8,
@@ -116,7 +132,10 @@ export const E_SOFT = bez(0.22, 0.61, 0.36, 1);
 export function seg(t: number, w?: Window): number {
   if (!w || t <= w[0]) return 0;
   if (t >= w[1]) return 1;
-  return (t - w[0]) / (w[1] - w[0]);
+  const p = (t - w[0]) / (w[1] - w[0]);
+  /* 变体 4：每个动作的起势加 100 ms 缓入 —— 起步速度从 0 连续升起，不从静止直接起速（只减不弹不变） */
+  if (VARIANT < 4) return p;
+  return p * smooth(0, 1, p / Math.max(0.02, 0.1 / (w[1] - w[0])));
 }
 
 export function clamp(v: number, a: number, b: number): number {
@@ -186,6 +205,18 @@ export interface DomState {
 }
 
 export interface InkState {
+  /** 变体 2+：洇开的尾巴 —— 湿边继续极慢外爬、外圈清墨慢慢晕开 */
+  creep: number;
+  /** 变体 3：空缺一 —— 水渍边继续加深 */
+  stain: number;
+  /** 变体 3：空缺一 —— 湿光泽从中心开始收干 */
+  dryCenter: number;
+  /** 变体 2+：空缺二 —— 笔画上的湿高光慢慢褪去 */
+  glyphWet: number;
+  /** 变体 3：空缺三 —— 焦平面轻微呼吸（并入 uDefocus） */
+  breath: number;
+  /** 变体 3：退墨从边缘开始变薄 */
+  edgeRecede: number;
   bloom: number;
   impact: number;
   dropA: number;
@@ -232,7 +263,10 @@ export function domState(t: number, S: Schedule, L: Layout): DomState {
     grainStep: Math.floor(aliveTime(t, S) * CFG.grainHz),
     washA: S.mode === "fallback" ? E_SOFT(pConv) : 1
   };
-  if (full) {
+  if (full && VARIANT >= 1) {
+    /* 一次连续推近：起止速度与加速度都为 0，没有任何一帧从运动硬停或从静止硬起 */
+    d.cam = 1 + CFG.camTotal * smoother(t / S.total);
+  } else if (full) {
     d.cam =
       1 +
       CFG.cam.drop * E_OUT(pDrop) +
@@ -253,7 +287,39 @@ export function inkState(t: number, S: Schedule, L: Layout): InkState {
     const tImp = S.drop![1];
     const pLight = seg(t, S.light);
     const x = clamp((t - tImp) / 0.16, 0, 1);
+    /* —— 长尾衔接（变体 2+）：每个动作的衰减尾巴伸进下一段空缺 —— */
+    const tailBloom = VARIANT >= 2 ? E_SOFT(seg(t, [S.bloom![1], S.bloom![1] + 1.0])) : 0;
+    const tailConv = VARIANT >= 2 ? E_SOFT(seg(t, [S.conv[1], S.light![0]])) : 0;
+    const tailLight = VARIANT >= 2 ? E_SOFT(seg(t, [S.light![1], S.recede[0]])) : 0;
+    /* —— 空缺段丰富（变体 3）—— */
+    const stain = VARIANT >= 3 ? E_SOFT(seg(t, [S.bloom![1], S.conv[0]])) : 0;
+    const dryCenter = VARIANT >= 3 ? E_SOFT(seg(t, [S.bloom![1], S.conv[0] + 0.3])) : 0;
+    const breath =
+      VARIANT >= 3 && t > S.light![1] && t < S.recede[0]
+        ? 0.1 * Math.sin(((t - S.light![1]) / (S.recede[0] - S.light![1])) * Math.PI)
+        : 0;
+    const edgeRecede = VARIANT >= 3 ? E_OUT(seg(t, [S.light![1], S.recede[1]])) : 0;
+    /* 光角：空缺二里从更远处极慢移向起点（3.20 s 的侧光是「早已开始的移动的到达」），
+       空缺三里继续滑移并留余光 */
+    let lightX = L.lightX0 + (L.lightX1 - L.lightX0) * E_SOFT(pLight);
+    let lightK = smooth(0, 0.16, pLight) * (1 - smooth(0.5, 1, pLight));
+    if (VARIANT >= 2) {
+      if (t < S.light![0]) {
+        const pre = E_SOFT(seg(t, [S.conv[1], S.light![0]]));
+        lightX = L.lightX0 - 0.3 * L.tw * (1 - pre);
+        lightK = 0.05 * pre;
+      } else if (t > S.light![1]) {
+        lightX = L.lightX1 + 0.22 * L.tw * tailLight;
+        lightK = 0.22 * (1 - tailLight);
+      }
+    }
     return {
+      creep: tailBloom,
+      stain,
+      dryCenter,
+      glyphWet: VARIANT >= 2 ? 1 - 0.85 * tailConv : 1,
+      breath,
+      edgeRecede,
       bloom: t < tImp ? 0 : CFG.bloomR0 + (1 - CFG.bloomR0) * E_SOFT(seg(t, S.bloom)),
       impact: t < tImp ? 0 : (1 - x) * (1 - x),
       dropA: t >= S.drop![0] && t < tImp ? 1 : 0,
@@ -264,8 +330,8 @@ export function inkState(t: number, S: Schedule, L: Layout): InkState {
       conv: E_OUT(seg(t, S.conv)),
       recede: E_OUT(seg(t, S.recede)),
       focus: E_OUT(pLight),
-      lightX: L.lightX0 + (L.lightX1 - L.lightX0) * E_SOFT(pLight),
-      lightK: smooth(0, 0.16, pLight) * (1 - smooth(0.5, 1, pLight)),
+      lightX,
+      lightK,
       fade: 1,
       wet: 0.55 * E_SOFT(seg(t, S.bloom)) + 0.25 * E_OUT(seg(t, S.conv)) + 0.2 * E_OUT(pLight),
       defocus: E_OUT(pLight)
@@ -273,6 +339,12 @@ export function inkState(t: number, S: Schedule, L: Layout): InkState {
   }
   if (S.mode === "short") {
     return {
+      creep: 0,
+      stain: 0,
+      dryCenter: 0,
+      glyphWet: 1,
+      breath: 0,
+      edgeRecede: 0,
       bloom: 1,
       impact: 0,
       dropA: 0,
@@ -291,6 +363,12 @@ export function inkState(t: number, S: Schedule, L: Layout): InkState {
     };
   }
   return {
+    creep: 0,
+    stain: 0,
+    dryCenter: 0,
+    glyphWet: 1,
+    breath: 0,
+    edgeRecede: 0,
     bloom: 1,
     impact: 0,
     dropA: 0,

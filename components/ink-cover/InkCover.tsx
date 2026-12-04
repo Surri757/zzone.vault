@@ -2,10 +2,12 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import {
   CFG,
   clamp,
+  lightToPct,
+  setVariant,
   domState,
   grainOffset,
   inkState,
@@ -17,6 +19,9 @@ import {
 import { COMP_U, DISC12, FS_COMP, FS_INK, INK_U, VS } from "./shader";
 import { audioReady, playInkDrop, unlockAudio } from "./sound";
 import InkCat from "./InkCat";
+import type { CatEnv } from "../ink-cat/behavior/types";
+import type { CatFrame } from "../ink-cat/render";
+import type { InkCat as LiveCat } from "../ink-cat/integrate";
 
 const useIsoLayout = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -51,14 +56,20 @@ export default function InkCover() {
   const enterRef = useRef<HTMLButtonElement>(null);
   const signRef = useRef<HTMLDivElement>(null);
   const grainRef = useRef<HTMLDivElement>(null);
+  const sealRef = useRef<HTMLDivElement>(null);
   const replayRef = useRef<HTMLButtonElement>(null);
+  const soundRef = useRef<HTMLButtonElement>(null);
+  const catCanvasRef = useRef<HTMLCanvasElement>(null);
+  const catToggleRef = useRef<HTMLButtonElement>(null);
 
   const [soundOn, setSoundOn] = useState(false);
   const [reduced, setReduced] = useState(false);
+  const [catPaused, setCatPaused] = useState(false);
+  const [catReady, setCatReady] = useState(false);
   const soundOnRef = useRef(false);
   const reducedRef = useRef(false);
   const navigatingRef = useRef(false);
-  const engineRef = useRef<{ replay: () => void; enter: () => void } | null>(null);
+  const engineRef = useRef<{ replay: () => void; enter: () => void; catToggle: () => void } | null>(null);
 
   useIsoLayout(() => {
     const root = document.documentElement;
@@ -80,6 +91,8 @@ export default function InkCover() {
     }
 
     const params = new URLSearchParams(location.search);
+    /* 空缺填活：默认 3（完整版）；?v=0–4 保留为调试开关（0 = 改造前的线上现状） */
+    setVariant(params.has("v") ? Number(params.get("v") || 0) : 3);
     const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
     let reducedNow = root.classList.contains("rm") || !!(mq && mq.matches);
     reducedRef.current = reducedNow;
@@ -351,7 +364,13 @@ export default function InkCover() {
       cool = mix3([1, 1, 1], [jade[0] / paper[0], jade[1] / paper[1], jade[2] / paper[2]], 0.35);
     }
 
-    function drawInk(st: InkState | null) {
+    function drawInk(st: InkState | null, tilt = 0.35, ox = 0, oy = 0) {
+      /* 记下最近一次的相机 / 侧光：活猫的 CatFrame 要与墨层用同一组参数 */
+      lastDraw.st = st;
+      lastDraw.tilt = tilt;
+      lastDraw.ox = ox;
+      lastDraw.oy = oy;
+      /* uHalo 由 ixTick 写入；默认关闭（半径 0、强度 0） */
       if (!gl || !st || !L || !canvas || !progInk || !progComp || !tone || !glyphTex || !paperTex || !fleckTex || !inkTex || !fbo) return;
       const g = gl;
       /* 第一遍：墨的模拟 → 离屏纹理 */
@@ -359,7 +378,7 @@ export default function InkCover() {
       g.viewport(0, 0, canvas.width, canvas.height);
       g.useProgram(progInk);
       g.uniform2f(UI.uRes, L.w, L.h);
-      g.uniform2f(UI.uOrigin, L.w / 2, L.h / 2);
+      g.uniform2f(UI.uOrigin, L.w / 2 + ox, L.h / 2 + oy);
       g.uniform1f(UI.uCam, camNow);
       g.uniform2f(UI.uC, L.cx, L.cy);
       g.uniform2f(UI.uAB, L.a, L.b);
@@ -372,6 +391,10 @@ export default function InkCover() {
       g.uniform1f(UI.uFocus, st.focus);
       g.uniform1f(UI.uAniso, CFG.aniso);
       g.uniform1f(UI.uWet, st.wet);
+      g.uniform1f(UI.uCreep, st.creep);
+      g.uniform1f(UI.uStain, st.stain);
+      g.uniform1f(UI.uDryCenter, st.dryCenter);
+      g.uniform1f(UI.uGlyphWet, st.glyphWet);
       g.uniform1f(UI.uDropY, st.dropY);
       g.uniform1f(UI.uDropA, st.dropA);
       g.uniform1f(UI.uDropR, L.dropR);
@@ -393,12 +416,16 @@ export default function InkCover() {
       g.viewport(0, 0, canvas.width, canvas.height);
       g.useProgram(progComp);
       g.uniform2f(UC.uRes, L.w, L.h);
-      g.uniform2f(UC.uOrigin, L.w / 2, L.h / 2);
+      g.uniform2f(UC.uOrigin, L.w / 2 + ox, L.h / 2 + oy);
+      g.uniform1f(UC.uTilt, tilt);
+      g.uniform4f(UC.uHalo, halo.x, halo.y, halo.r, halo.w);
       g.uniform1f(UC.uCam, camNow);
       g.uniform1f(UC.uPaperK, paperK);
       g.uniform3fv(UC.uPaperCol, paperCol);
       g.uniform2f(UC.uC, L.cx, L.cy);
-      g.uniform1f(UC.uDefocus, st.defocus);
+      g.uniform2f(UC.uAB, L.a, L.b);
+      g.uniform1f(UC.uDefocus, st.defocus + st.breath);
+      g.uniform1f(UC.uEdgeRecede, st.edgeRecede);
       g.uniform1f(UC.uLightX, st.lightX);
       g.uniform1f(UC.uLightW, L.lightW);
       g.uniform1f(UC.uLightK, st.lightK);
@@ -620,6 +647,19 @@ export default function InkCover() {
         dropSounded = true;
         if (soundOnRef.current && !reducedRef.current && audioReady()) playInkDrop();
       }
+      /* 活猫：两段初始化各放进**不同的**静默窗口（显影后 2.52–3.20、侧光后 3.66–4.28），落款时刻淡入。
+         放在 requestIdleCallback 里会被推到 3.1 s 之后、砸在侧光窗口上（实测 450–579 ms）；
+         两段挤进同一个窗口会连成 750 ms、溢进侧光窗口，所以记下阶段一用掉的那个窗口。 */
+      if (catOn && !catFailed) {
+        const w = t >= 2.52 && t < 2.95 ? 0 : t >= 3.66 && t < 4.1 ? 1 : -1;
+        if (catStage === 0 && catMod && w >= 0) {
+          catStage1();
+          catS1Win = w;
+        } else if (catStage === 1 && w >= 0 && w !== catS1Win) {
+          catStage2();
+        }
+      }
+      if (cat && !catShown && t >= (S.sign ? S.sign[0] : S.total)) catShow();
       if (t >= S.total) {
         finish();
         return;
@@ -662,6 +702,9 @@ export default function InkCover() {
 
     function play(sched: Schedule) {
       cancelAnimationFrame(raf);
+      catHide(); /* 重播：猫回到落款时刻重新入场 */
+      if (ixRaf) { cancelAnimationFrame(ixRaf); ixRaf = 0; } /* 重播：影片结束前不交还交互 */
+      if (dom) dom.style.transform = "";
       S = sched;
       playing = true;
       done = false;
@@ -672,9 +715,18 @@ export default function InkCover() {
       replay!.style.visibility = "hidden";
       replay!.style.opacity = "0";
       render(0);
-      t0 = performance.now();
-      lastNow = 0;
-      raf = requestAnimationFrame(tick);
+      /* 先让两帧过去再取 t0 并开钟：消掉 t≈0.003 那处首帧卡顿 */
+      let warm = 0;
+      const start = () => {
+        if (++warm < 2) {
+          raf = requestAnimationFrame(start);
+          return;
+        }
+        t0 = performance.now();
+        lastNow = 0;
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(start);
     }
 
     function finish() {
@@ -683,12 +735,26 @@ export default function InkCover() {
       cancelAnimationFrame(raf);
       render(S.total);
       root.setAttribute("data-state", "done");
+      if (ixOn) { ptr.act = 0; ptr.last = performance.now(); ixWake(); } /* 落款完成后交互淡入 */
       replay!.style.visibility = "visible";
       replay!.style.opacity = "1";
       try {
         sessionStorage.setItem(CFG.key, "1");
       } catch {
         /* 无痕模式等场景下忽略 */
+      }
+      /* 影片结束：猫开始自由活动（两段初始化都还没做完就现在补完） */
+      if (catOn && !catFailed) {
+        catPrefetch();
+        if (catStage === 1) catStage2();
+        else if (catStage === 0) {
+          void Promise.resolve(catPending).then(() => {
+            catStage1();
+            catStage2();
+            if (cat && !catShown) catShow();
+          });
+        }
+        if (cat && !catShown) catShow();
       }
     }
 
@@ -753,10 +819,139 @@ export default function InkCover() {
       }
     }
 
-    engineRef.current = { replay: handleReplay, enter: handleEnter };
+    engineRef.current = { replay: handleReplay, enter: handleEnter, catToggle: handleCatToggle };
+
+    /* ================= 指针 / 触摸驱动的侧光（?ix=1 变体，默认关）=================
+       光随指针走、墨随光动：只驱动已有的侧光（位置随 x、角度随 y）与极轻微的镜头偏移（≤2%），
+       不加光球 / 粒子 / 拖尾 / 霓虹。指针经临界阻尼平滑（不弹），停下后长尾衰减，
+       静止后停掉循环（移动端长时间停留不发热）。入场影片期间不响应，落款完成后淡入。 */
+    /* ?ix=light 侧光跟随（已被否决「不加新元素」）/ halo 墨晕圆 / seal 朱印；默认关 */
+    /* 交互新元素：默认同时开墨晕圆与朱印（指针或手指移动出墨晕圆，按下处渗朱印）；
+       ?ix=halo|seal|light 单独开一种，?ix=off|none|0 全关（调试与对比用） */
+    const ixMode = params.get("ix") || "both";
+    const ixOff = ixMode === "off" || ixMode === "none" || ixMode === "0";
+    const ixOn = ixMode === "light" && !reducedNow;
+    const ptr = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5, last: -1e9, act: 0 };
+    /* 墨晕圆：圆心追 30% 剩余距离（滞后就是重量），离开 0.75 s 涨满整张、回来 0.5 s 收回。
+       live = 指针还在（按着或悬停在页面上）。只有 pointerup / pointercancel / 指针移出文档之后，
+       idle 才允许判离开——按住不动（没有 pointermove）不算离开。 */
+    const halo = { x: 0, y: 0, sx: 0, sy: 0, r: 0, w: 0, live: false, last: -1e9 };
+    const haloOn = !ixOff && (ixMode === "halo" || ixMode === "both") && !reducedNow;
+    let ixRaf = 0;
+    let ixLast = 0;
+    const ixTick = (now: number) => {
+      ixRaf = 0;
+      if (disposed || !ixOn || !L || !dom) return;
+      const dt = Math.min(0.05, ixLast ? (now - ixLast) / 1000 : 0.016);
+      ixLast = now;
+      const idle = (now - ptr.last) / 1000;
+      const k = 1 - Math.exp(-dt / 0.16); /* 临界阻尼时间常数 160 ms */
+      ptr.sx += (ptr.x - ptr.sx) * k;
+      ptr.sy += (ptr.y - ptr.sy) * k;
+      const target = idle < 0.6 ? 1 : 0;
+      ptr.act += (target - ptr.act) * (1 - Math.exp(-dt / (target ? 0.12 : 0.9)));
+      const ox = (ptr.sx - 0.5) * L.w * 0.02 * ptr.act;
+      const oy = (ptr.sy - 0.5) * L.h * 0.014 * ptr.act;
+      const lx = L.lightX0 + (L.lightX1 - L.lightX0) * ptr.sx;
+      const lk = 0.16 + 0.84 * ptr.act;
+      const tilt = 0.35 + (ptr.sy - 0.5) * 0.22;
+      dom.style.transform = "translate(" + ox.toFixed(2) + "px," + oy.toFixed(2) + "px)" + (camNow === 1 ? "" : " scale(" + camNow.toFixed(5) + ")");
+      /* 无 WebGL 时也保留有限响应：只有标题上的光带渐变跟随（CSS 变量） */
+      sheen.style.setProperty("--ic-lx", lightToPct(lx, L).toFixed(2) + "%");
+      sheen.style.setProperty("--ic-sheen", (ptr.act > 0.01 ? 0.55 * ptr.act : 0).toFixed(3));
+      if (gl) {
+        const st = inkState(S.total, S, L);
+        st.lightX = lx;
+        st.lightK = lk;
+        st.wet = st.wet * (1 - 0.4 * ptr.act); /* 墨被光「唤醒」一点湿高光 */
+        drawInk(st, tilt, ox, oy);
+      }
+      const moving = Math.abs(ptr.x - ptr.sx) + Math.abs(ptr.y - ptr.sy) > 0.0015 || ptr.act > 0.004 || idle < 1.2;
+      if (moving) ixRaf = requestAnimationFrame(ixTick);
+      else {
+        ixLast = 0;
+        ptr.act = 0;
+        dom.style.transform = camNow === 1 ? "" : "scale(" + camNow.toFixed(5) + ")";
+        sheen.style.setProperty("--ic-sheen", "0.000");
+      }
+    };
+    const ixWake = () => {
+      if (ixOn && !ixRaf && done) ixRaf = requestAnimationFrame(ixTick);
+    };
+    const onPtr = (e: PointerEvent) => {
+      if (!cover) return;
+      const r = cover.getBoundingClientRect();
+      if (ixOn) {
+        ptr.x = clamp((e.clientX - r.left) / r.width, 0, 1);
+        ptr.y = clamp((e.clientY - r.top) / r.height, 0, 1);
+        ptr.last = performance.now();
+        ixWake();
+      }
+      if (haloOn && done) {
+        halo.x = e.clientX - r.left;
+        halo.y = e.clientY - r.top;
+        halo.live = true;
+        halo.last = performance.now();
+        haloWake();
+      }
+    };
+    /* —— 墨晕圆循环 —— */
+    let haloRaf = 0;
+    let haloLast = 0;
+    const haloTick = (now: number) => {
+      haloRaf = 0;
+      if (disposed || !haloOn || !L || !gl) return;
+      const dt = Math.min(0.05, haloLast ? (now - haloLast) / 1000 : 0.016);
+      haloLast = now;
+      const idle = (now - (halo.last || -1e9)) / 1000;
+      halo.sx += (halo.x - halo.sx) * 0.3;
+      halo.sy += (halo.y - halo.sy) * 0.3;
+      const base = Math.min(L.w, L.h) * 0.17;
+      const full = Math.hypot(L.w, L.h);
+      const away = !halo.live && idle > 0.6;
+      const rT = away ? full : base;
+      halo.r += (rT - halo.r) * (1 - Math.exp(-dt / (away ? 0.25 : 0.16)));
+      const wT = away ? 0 : 1;
+      halo.w += (wT - halo.w) * (1 - Math.exp(-dt / (away ? 0.3 : 0.12)));
+      const st = inkState(S.total, S, L);
+      drawInk(st, 0.35, 0, 0);
+      const moving = Math.abs(halo.x - halo.sx) + Math.abs(halo.y - halo.sy) > 0.5 || Math.abs(rT - halo.r) > 1 || halo.w > 0.004 || idle < 1;
+      if (moving) haloRaf = requestAnimationFrame(haloTick);
+      else {
+        haloLast = 0;
+        /* 指针还在：停在当前半径与权重（不涨满、不淡出、不清零）；只有指针不在了才收干净 */
+        if (!halo.live) { halo.w = 0; halo.r = 0; }
+      }
+    };
+    const haloWake = () => { if (haloOn && !haloRaf) haloRaf = requestAnimationFrame(haloTick); };
+    /* 指针真的不在了才允许判离开：抬起 / 被系统取消 / 移出文档（元素之间移动不算） */
+    const haloRelease = (e: Event) => {
+      if (!haloOn || !halo.live) return;
+      if (e.type === "pointerout" && (e as PointerEvent).relatedTarget) return;
+      halo.live = false;
+      haloWake();
+    };
+    /* —— 朱印：按下处渗开一枚极淡朱痕，松开后定住并淡到很淡（同一时刻只留一枚，不堆积） —— */
+    const sealOn = !ixOff && (ixMode === "seal" || ixMode === "both") && !reducedNow;
+    const onSealDown = (e: PointerEvent) => {
+      if (!sealOn || !done || !cover || !sealRef.current) return;
+      const r = cover.getBoundingClientRect();
+      const s = sealRef.current;
+      s.style.left = (e.clientX - r.left).toFixed(1) + "px";
+      s.style.top = (e.clientY - r.top).toFixed(1) + "px";
+      s.classList.remove("is-settled");
+      s.classList.add("is-on");
+    };
+    const onSealUp = () => {
+      const s = sealRef.current;
+      if (!s || !s.classList.contains("is-on")) return;
+      s.classList.remove("is-on");
+      s.classList.add("is-settled");
+    };
 
     /* ================= 事件 ================= */
     const onPointerDown = (e: PointerEvent) => {
+      onPtr(e);
       const t = e.target as HTMLElement | null;
       if (t && t.closest("[data-ic-ctl]")) return; /* 声音开关与重播不算跳过 */
       if (playing) skip();
@@ -803,6 +998,13 @@ export default function InkCover() {
     };
 
     window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointermove", onPtr, { passive: true });
+    window.addEventListener("pointerdown", onSealDown, { passive: true });
+    window.addEventListener("pointerup", onSealUp, { passive: true });
+    window.addEventListener("pointercancel", onSealUp, { passive: true });
+    window.addEventListener("pointerup", haloRelease, { passive: true });
+    window.addEventListener("pointercancel", haloRelease, { passive: true });
+    window.addEventListener("pointerout", haloRelease, { passive: true });
     window.addEventListener("wheel", onWheel, { passive: true });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", onResize);
@@ -834,10 +1036,19 @@ export default function InkCover() {
       sizeCanvas();
       buildGlyph();
       readTokens();
+      /* 猫模块只预取（拉取 + 求值）；重活分两段放进静默窗口，见 tick 里的 catStage1 / catStage2 */
+      catPrefetch();
       if (params.has("capture") || params.has("t")) {
         S = CFG.full as Schedule;
         root.setAttribute("data-state", "capture");
         render(params.has("t") ? parseFloat(params.get("t") || "0") || 0 : 0);
+        if (catOn) {
+          catPrefetch();
+          void Promise.resolve(catPending).then(() => {
+            catStage1();
+            catStage2();
+          });
+        }
         return;
       }
       if (reducedNow) {
@@ -916,18 +1127,424 @@ export default function InkCover() {
       };
     }
 
+    /* ================= 活猫：延后加载；落款时入场、影片结束后自由活动 ================= */
+    /* 预热放在显影（1.96–2.52 s）之后的静默窗口里：动态 import + 第二个 WebGL 上下文 + 字墨场，
+       主线程卡顿落在静默期、画面不可见；落款（4.80 s）淡入，影片结束（5.60 s）后 env.active 打开。 */
+    const CAT_WARM_T = 2.6;
+    const catOn = params.get("cat") !== "0";
+    const catForceActive = params.has("capture") || params.has("t");
+    let cat: LiveCat | null = null;
+    let catGl: WebGLRenderingContext | null = null;
+    let catRaf = 0;
+    let catLast = 0;
+    let catT0 = 0;
+    let catNow = 0;
+    let catManual = false;
+    let catFailed = false;
+    let catStage = 0; /* 0 未开始 / 1 上下文与字墨场就绪 / 2 猫已建好 */
+    let catS1Win = -1; /* 阶段一用掉的静默窗口（0 = 显影后，1 = 侧光后） */
+    let catMod: typeof import("../ink-cat/integrate") | null = null;
+    let catPending: Promise<unknown> | null = null;
+    let catShown = false;
+    let catPausedNow = reducedNow;
+    let catField: { w: number; h: number; data: Uint8Array } | null = null;
+    let catRects: CatEnv["titleRects"] = [];
+    let catAvoid: CatEnv["avoid"] = [];
+    let catSafe: CatEnv["safe"] = { top: 0, right: 0, bottom: 0, left: 0 };
+    let catResizeT = 0;
+    const lastDraw = { st: null as InkState | null, tilt: 0.35, ox: 0, oy: 0 };
+
+    function readSafeInsets(): CatEnv["safe"] {
+      if (!cover) return { top: 0, right: 0, bottom: 0, left: 0 };
+      const p = document.createElement("div");
+      p.style.cssText =
+        "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;" +
+        "padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+      cover.appendChild(p);
+      const cs = getComputedStyle(p);
+      const s = {
+        top: parseFloat(cs.paddingTop) || 0,
+        right: parseFloat(cs.paddingRight) || 0,
+        bottom: parseFloat(cs.paddingBottom) || 0,
+        left: parseFloat(cs.paddingLeft) || 0
+      };
+      cover.removeChild(p);
+      return s;
+    }
+
+    /** 控件命中区（舞台坐标）：猫可路过，不得驻留 */
+    function refreshCatAvoid(): void {
+      if (!cover) return;
+      const sr = cover.getBoundingClientRect();
+      const k = camNow || 1;
+      const out: CatEnv["avoid"] = [];
+      for (const el of [enter, replay, soundRef.current, catToggleRef.current]) {
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        out.push({ x: (r.left - sr.left) / k, y: (r.top - sr.top) / k, w: r.width / k, h: r.height / k });
+      }
+      catAvoid = out;
+    }
+
+    /** 标题墨场 + 逐字包围盒（舞台坐标）：啃字阈值与玩具行为都靠它 */
+    function buildCatField(): boolean {
+      if (!L || !cover || !title) return false;
+      const sr = cover.getBoundingClientRect();
+      const k = camNow || 1;
+      const cs = getComputedStyle(title);
+      const font = cs.fontWeight + " " + L.fpx + "px " + cs.fontFamily;
+      const lines = Array.from(title.querySelectorAll<HTMLElement>(".ic-line"));
+      const rects: CatEnv["titleRects"] = [];
+      const draws: { ch: string; x: number; y: number }[] = [];
+      for (let li = 0; li < lines.length; li++) {
+        for (const s of Array.from(lines[li].querySelectorAll<HTMLElement>(".ic-w"))) {
+          const node = s.firstChild;
+          if (!node || node.nodeType !== 3) continue;
+          const probe = document.createElement("span");
+          probe.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+          s.appendChild(probe);
+          const pr = probe.getBoundingClientRect();
+          s.removeChild(probe);
+          for (let j = 0; j < node.textContent!.length; j++) {
+            const range = document.createRange();
+            range.setStart(node, j);
+            range.setEnd(node, j + 1);
+            const r = range.getBoundingClientRect();
+            const ch = node.textContent!.charAt(j);
+            if (ch === " " || r.width <= 0) continue;
+            rects.push({ x: (r.left - sr.left) / k, y: (r.top - sr.top) / k, w: r.width / k, h: r.height / k, line: li, ch: rects.length, ink: 0 });
+            draws.push({ ch, x: (r.left - sr.left) / k, y: (pr.bottom - sr.top) / k });
+          }
+        }
+      }
+      if (!rects.length) return false;
+      const fw = Math.max(2, Math.ceil(L.w));
+      const fh = Math.max(2, Math.ceil(L.h));
+      const c = document.createElement("canvas");
+      c.width = fw;
+      c.height = fh;
+      const x2 = c.getContext("2d", { willReadFrequently: true });
+      if (!x2) return false;
+      x2.fillStyle = "#000";
+      x2.fillRect(0, 0, fw, fh);
+      x2.fillStyle = "#fff";
+      x2.font = font;
+      x2.textBaseline = "alphabetic";
+      x2.textAlign = "left";
+      /* 三个亚像素偏移各画一遍：便宜的轻微模糊，啃痕边缘才不像刀切 */
+      x2.globalAlpha = 1 / 3;
+      for (const d of draws) {
+        x2.fillText(d.ch, d.x, d.y);
+        x2.fillText(d.ch, d.x + 0.6, d.y);
+        x2.fillText(d.ch, d.x, d.y + 0.6);
+      }
+      x2.globalAlpha = 1;
+      const img = x2.getImageData(0, 0, fw, fh).data;
+      const data = new Uint8Array(fw * fh);
+      for (let i = 0, n = fw * fh; i < n; i++) data[i] = img[i * 4];
+      let maxCov = 1e-6;
+      const cov: number[] = [];
+      for (const r of rects) {
+        const x0 = Math.max(0, Math.floor(r.x));
+        const x1 = Math.min(fw, Math.ceil(r.x + r.w));
+        const y0 = Math.max(0, Math.floor(r.y));
+        const y1 = Math.min(fh, Math.ceil(r.y + r.h));
+        let sum = 0;
+        for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) sum += data[yy * fw + xx];
+        const v = sum / (255 * Math.max(1, (x1 - x0) * (y1 - y0)));
+        cov.push(v);
+        if (v > maxCov) maxCov = v;
+      }
+      for (let i = 0; i < rects.length; i++) rects[i].ink = cov[i] / maxCov;
+      catField = { w: fw, h: fh, data };
+      catRects = rects;
+      return true;
+    }
+
+    function sizeCatCanvas(): void {
+      const cv = catCanvasRef.current;
+      if (!cv || !L) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, CFG.dprMax);
+      const s = dpr * 1.035 * qScale;
+      let w = Math.max(2, Math.round(L.w * s));
+      let h = Math.max(2, Math.round(L.h * s));
+      const maxPx = 2560 * 1600;
+      if (w * h > maxPx) {
+        const f = Math.sqrt(maxPx / (w * h));
+        w = Math.round(w * f);
+        h = Math.round(h * f);
+      }
+      if (cv.width !== w || cv.height !== h) {
+        cv.width = w;
+        cv.height = h;
+      }
+    }
+
+    function catEnv(t: number): CatEnv {
+      return {
+        stage: { w: L ? L.w : 1, h: L ? L.h : 1 },
+        safe: catSafe,
+        titleRects: catRects,
+        avoid: catAvoid,
+        now: t,
+        active: done || catForceActive || catManual
+      };
+    }
+
+    function catFrame(t: number): CatFrame {
+      const st = lastDraw.st;
+      return {
+        cam: camNow,
+        origin: L ? [L.w / 2 + lastDraw.ox, L.h / 2 + lastDraw.oy] : [0, 0],
+        lightX: st ? st.lightX : 0,
+        lightW: L ? L.lightW : 1,
+        lightK: st ? st.lightK : 0,
+        tilt: lastDraw.tilt,
+        res: L ? [L.w, L.h] : [1, 1],
+        time: t,
+        lightPivotY: L ? L.cy : 0
+      };
+    }
+
+    function catTick(now: number): void {
+      catRaf = 0;
+      if (!cat || !catGl || !L || disposed) return;
+      const dt = catLast ? Math.min(0.05, (now - catLast) / 1000) : 0.016;
+      catLast = now;
+      catNow = (now - catT0) / 1000;
+      cat.step(dt, catEnv(catNow));
+      cat.draw(catFrame(catNow));
+      if (!catPausedNow && !catManual) catRaf = requestAnimationFrame(catTick);
+    }
+
+    function catWake(): void {
+      if (!cat || catRaf || disposed || catManual) return;
+      catLast = 0;
+      catRaf = requestAnimationFrame(catTick);
+    }
+
+    function catRedraw(): void {
+      if (!cat || !catGl || !L) return;
+      cat.draw(catFrame(catNow));
+    }
+
+    function catShow(): void {
+      const cv = catCanvasRef.current;
+      if (!cat || !cv) return;
+      if (!catShown) {
+        catShown = true;
+        cv.classList.add("is-on");
+      }
+      catWake();
+    }
+
+    function catHide(): void {
+      const cv = catCanvasRef.current;
+      if (cv && catShown) cv.classList.remove("is-on");
+      catShown = false;
+      if (catRaf) {
+        cancelAnimationFrame(catRaf);
+        catRaf = 0;
+      }
+    }
+
+    /** 模块预取（boot 之后）：只拉取与求值，解析代价小；真正的重活分两段放进静默窗口 */
+    function catPrefetch(): void {
+      if (catPending || !catOn || disposed) return;
+      catPending = import("../ink-cat/integrate")
+        .then((m) => {
+          catMod = m;
+        })
+        .catch(() => {
+          catFailed = true;
+        });
+    }
+
+    /** 阶段一：第二个 WebGL 上下文 + 标题墨场与逐字包围盒 —— 放在显影后的静默窗口（2.52–3.10 s） */
+    function catStage1(): void {
+      if (catStage !== 0 || !catMod || !catOn || catFailed || disposed) return;
+      const cv = catCanvasRef.current;
+      if (!cv || !L) return;
+      try {
+        catSafe = readSafeInsets();
+        refreshCatAvoid();
+        if (!buildCatField() || !catField) {
+          catFailed = true;
+          return;
+        }
+        sizeCatCanvas();
+        const opts: WebGLContextAttributes = {
+          alpha: true,
+          premultipliedAlpha: true,
+          antialias: true,
+          depth: true,
+          stencil: false,
+          preserveDrawingBuffer: true,
+          powerPreference: "high-performance"
+        };
+        const g = (cv.getContext("webgl", opts) || cv.getContext("experimental-webgl", opts)) as WebGLRenderingContext | null;
+        if (!g) {
+          catFailed = true;
+          return;
+        }
+        catGl = g;
+        catStage = 1;
+      } catch (e) {
+        catFailed = true;
+        if (params.has("debug")) console.warn("[cat]", e && (e as Error).message);
+      }
+    }
+
+    /** 阶段二：建猫（着色器编译在这里）—— 放在侧光后的静默窗口（3.70–4.20 s） */
+    function catStage2(): void {
+      if (catStage !== 1 || !catMod || !catGl || !L || !catField || !catOn || catFailed || disposed) return;
+      try {
+        const area = L.w * L.h;
+        const grid = area > 1.0e6 ? 256 : area > 0.6e6 ? 192 : 128;
+        /* 入场点：落款线（右下）附近，行为模块会夹进漫游安全区、不压控件 */
+        const sr = cover ? cover.getBoundingClientRect() : null;
+        const sgn = sign ? sign.getBoundingClientRect() : null;
+        const start = sr && sgn ? { x: (sgn.left - sr.left + sgn.width / 2) / (camNow || 1), y: (sgn.top - sr.top + sgn.height / 2) / (camNow || 1), heading: Math.PI } : undefined;
+        /* 调试：?tune=hiK:120,hiAmb:40 覆盖纸面层调参（免得每调一次就重建）；?surface=0 不画纸面层（只调造型时用） */
+        const tuneRaw = params.get("tune");
+        const tuneAll: Record<string, number> = {};
+        if (tuneRaw) {
+          for (const kv of tuneRaw.split(",")) {
+            const [k, v] = kv.split(":");
+            if (k && v !== undefined && isFinite(Number(v))) tuneAll[k.trim()] = Number(v);
+          }
+        }
+        const tunePatch: Record<string, number> = {};
+        for (const k of ["hiAmb", "wetK", "printSoft", "stainK", "dispMax"]) if (k in tuneAll) tunePatch[k] = tuneAll[k];
+        const optNum = (k: string) => (k in tuneAll ? tuneAll[k] : undefined);
+        cat = catMod.createInkCat({
+          gl: catGl,
+          stage: { w: L.w, h: L.h },
+          grid,
+          seed: 20261203,
+          titleRects: catRects,
+          inkField: catField,
+          paused: catPausedNow,
+          lightDir: [0.944, 0.33],
+          start,
+          refract: optNum("refract"),
+          hiK: optNum("hiK"),
+          printK: optNum("printK"),
+          tune: Object.keys(tunePatch).length ? tunePatch : undefined,
+          surface: params.get("surface") !== "0"
+        });
+        catT0 = performance.now();
+        catNow = 0;
+        catStage = 2;
+        setCatReady(true);
+        setCatPaused(catPausedNow);
+        if (done || catForceActive || curT >= (S.sign ? S.sign[0] : S.total)) catShow();
+      } catch (e) {
+        catFailed = true;
+        cat = null;
+        if (params.has("debug")) console.warn("[cat]", e && (e as Error).message);
+      }
+    }
+
+    /** 视口变了：字墨场与逐字包围盒都要重做（啃痕场是按旧尺寸建的），所以整只重建 */
+    function rebuildCat(): void {
+      if (!cat || disposed) return;
+      catHide();
+      cat.dispose();
+      cat = null;
+      catStage = 1;
+      catStage2();
+    }
+
+    const onCatResize = () => {
+      if (!cat) return;
+      window.clearTimeout(catResizeT);
+      catResizeT = window.setTimeout(rebuildCat, 300);
+    };
+    window.addEventListener("resize", onCatResize);
+
+    function handleCatToggle() {
+      const next = !catPausedNow;
+      catPausedNow = next;
+      setCatPaused(next);
+      if (!cat) return;
+      cat.setPaused(next);
+      if (next) {
+        if (catRaf) {
+          cancelAnimationFrame(catRaf);
+          catRaf = 0;
+        }
+        catRedraw();
+      } else {
+        catWake();
+      }
+    }
+
+    /* 抓帧 / 自检用（仅在带 ?capture / ?debug / ?t 时挂出）：确定性步进与状态读回 */
+    if (params.has("capture") || params.has("debug") || params.has("t")) {
+      (window as unknown as Record<string, unknown>).__cat = {
+        ready: () => !!cat,
+        info: () => ({
+          ready: !!cat,
+          shown: catShown,
+          paused: catPausedNow,
+          state: cat ? cat.brain.state : null,
+          bitten: cat ? cat.brain.bitten : [],
+          measure: cat ? cat.measure() : null,
+          grid: cat ? cat.water.grid : 0,
+          canvas: catCanvasRef.current ? [catCanvasRef.current.width, catCanvasRef.current.height] : [0, 0],
+          rects: catRects.length
+        }),
+        force: (name: string) => (cat && cat.brain.force ? cat.brain.force(name) : false),
+        manual: (on: boolean) => {
+          catManual = on;
+          if (on && catRaf) {
+            cancelAnimationFrame(catRaf);
+            catRaf = 0;
+          } else if (!on) catWake();
+        },
+        step: (dt: number, n = 1) => {
+          if (!cat) return;
+          for (let i = 0; i < n; i++) {
+            catNow += dt;
+            cat.step(dt, catEnv(catNow));
+          }
+        },
+        draw: () => catRedraw(),
+        tune: (patch: Record<string, number>) => cat && cat.setTune(patch)
+      };
+    }
+
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
       for (const t of timers) window.clearTimeout(t);
       window.clearTimeout(rz);
       window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPtr);
+      window.removeEventListener("pointerdown", onSealDown);
+      window.removeEventListener("pointerup", onSealUp);
+      window.removeEventListener("pointercancel", onSealUp);
+      window.removeEventListener("pointerup", haloRelease);
+      window.removeEventListener("pointercancel", haloRelease);
+      window.removeEventListener("pointerout", haloRelease);
+      if (ixRaf) cancelAnimationFrame(ixRaf);
+      if (haloRaf) cancelAnimationFrame(haloRaf);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
       enter.removeEventListener("click", onEnterClick);
       canvas.removeEventListener("webglcontextlost", onCtxLost);
       if (mq && mq.removeEventListener) mq.removeEventListener("change", onMq);
+      catHide();
+      window.removeEventListener("resize", onCatResize);
+      window.clearTimeout(catResizeT);
+      if (cat) {
+        cat.dispose();
+        cat = null;
+      }
+      catGl = null;
       engineRef.current = null;
       root.classList.remove("js", "rm", "no-gl");
       cover.classList.remove("is-live");
@@ -952,6 +1569,10 @@ export default function InkCover() {
     }
     soundOnRef.current = next;
     setSoundOn(next);
+  };
+
+  const onCatToggle = () => {
+    engineRef.current?.catToggle();
   };
 
   return (
@@ -999,7 +1620,9 @@ export default function InkCover() {
         </div>
         <div className="ic-handoff" aria-hidden="true" />
       </div>
+      <canvas className="ic-cat-live" ref={catCanvasRef} aria-hidden="true" />
       <div className="ic-grain" ref={grainRef} aria-hidden="true" />
+      <div className="ic-seal" ref={sealRef} aria-hidden="true" />
       <div className="ic-ctl" data-ic-ctl="">
         <button className="ic-replay" ref={replayRef} type="button" aria-label="重播入场" onClick={() => engineRef.current?.replay()}>
           <RotateCcw aria-hidden="true" />
@@ -1008,6 +1631,7 @@ export default function InkCover() {
         {!reduced && (
           <button
             className="ic-sound"
+            ref={soundRef}
             type="button"
             aria-pressed={soundOn}
             aria-label={soundOn ? "关闭落墨声" : "打开落墨声"}
@@ -1017,6 +1641,19 @@ export default function InkCover() {
             <span>Sound</span>
           </button>
         )}
+        {/* W3C 2.2.2：常驻动画必须可暂停。默认播放，prefers-reduced-motion 下默认停 */}
+        <button
+          className="ic-cat-toggle"
+          ref={catToggleRef}
+          type="button"
+          aria-pressed={catPaused}
+          aria-label="暂停活猫动画"
+          disabled={!catReady}
+          onClick={onCatToggle}
+        >
+          {catPaused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+          <span>{catPaused ? "Play" : "Pause"}</span>
+        </button>
       </div>
     </main>
   );

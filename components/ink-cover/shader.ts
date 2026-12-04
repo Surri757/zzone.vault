@@ -33,6 +33,7 @@ export const FS_INK = [
   "varying vec2 vUv;",
   "uniform vec2 uRes, uC, uAB, uOrigin;",
   "uniform float uCam, uBloom, uImpact, uGlyphK, uSharp, uConv, uRecede, uFocus, uAniso, uWet;",
+  "uniform float uCreep, uStain, uDryCenter, uGlyphWet;",
   "uniform float uDropY, uDropA, uDropR, uDropS;",
   "uniform vec4 uGRect;",
   "uniform sampler2D uGlyph, uPaper;",
@@ -68,15 +69,15 @@ export const FS_INK = [
   "  float str = smoothstep(0.35, 1.25, hn);",
   "  float fine = vnoise(p * 0.85) * 2.0 - 1.0;",
   "  float det = mix(1.0, 0.55, uFocus);",
-  "  float r = uBloom;",
+  "  float r = uBloom * (1.0 + 0.07 * uCreep);",   /* 长尾：湿边继续极慢外爬 */
   "  float edge = r - dd - 0.26 * (lobes - 0.5) - 0.06 * (med - 0.5) - 0.030 * hn + 0.05 * str;",
   "  float body = smoothstep(0.0, 0.045, edge + 0.018 * hn + 0.012 * fine);",
-  "  float fringe = smoothstep(-0.20, 0.03, edge + det * (0.05 * hn + 0.16 * str + 0.03 * fine)) * 0.36 * smoothstep(0.0, 0.25, r);",
+  "  float fringe = smoothstep(-0.20, 0.03, edge + det * (0.05 * hn + 0.16 * str + 0.03 * fine)) * 0.36 * (1.0 + 0.6 * uCreep) * smoothstep(0.0, 0.25, r);",   /* 外圈清墨慢慢晕开 */
   "  float cov = body * 0.72 + fringe * (1.0 - body * 0.72);",
   "  float inner = 0.60 + 0.26 * (lobes - 0.5) + 0.16 * (med - 0.5) + det * (0.05 * hn + 0.14 * str + 0.05 * fine);",
   "  float wetCore = gs(dd / (0.28 * r + 0.04)) * 0.32 + gs(dd / (0.62 * r + 0.05)) * 0.16;",
   "  float stain = smoothstep(0.0, 0.010, edge) * (1.0 - smoothstep(0.010, 0.042, edge));",
-  "  float rim = stain * 0.34 + gs((edge - 0.035) / 0.028) * 0.16;",
+  "  float rim = stain * (0.34 + 0.24 * uStain) + gs((edge - 0.035) / 0.028) * 0.16;",   /* 水渍边继续加深 */
   "  float depleted = 1.0 - 0.18 * smoothstep(0.035, 0.10, edge) * (1.0 - smoothstep(0.10, 0.26, edge));",
   "  float t1 = dd + 0.07 * (lobes - 0.5);",
   "  float t2 = dd + 0.09 * (med - 0.5);",
@@ -100,6 +101,8 @@ export const FS_INK = [
   "  float solid = max(glyphInk, max(imp, dropA));",
   "  float tone = clamp(max(wash / 0.62, solid), 0.0, 1.0);",
   "  float wet = clamp(tone * (1.0 - uWet * (1.0 - 0.62 * tone)), 0.0, 1.0);",
+  "  wet *= 1.0 - uDryCenter * (1.0 - smoothstep(0.15, 0.85, dd));",   /* 湿光泽从中心开始收干 */
+  "  wet = mix(wet, wet * uGlyphWet, solid);",                          /* 笔画上的湿高光慢慢褪去 */
   "  gl_FragColor = vec4(clamp(wash, 0.0, 1.0), wet, tone, clamp(solid, 0.0, 1.0));",
   "}"
 ].join("\n");
@@ -107,12 +110,13 @@ export const FS_INK = [
 export const FS_COMP = [
   "precision highp float;",
   "varying vec2 vUv;",
-  "uniform vec2 uRes, uC, uOrigin;",
-  "uniform float uCam, uDefocus, uLightX, uLightW, uLightK, uRecede, uSharp, uFade, uPaperK;",
+  "uniform vec2 uRes, uC, uAB, uOrigin;",
+  "uniform float uCam, uDefocus, uLightX, uLightW, uLightK, uRecede, uSharp, uFade, uPaperK, uEdgeRecede, uTilt;",
   "uniform sampler2D uInk, uPaper, uFleck;",
   "uniform vec2 uOff[12];",
   "uniform float uPaperScale, uPaperMean, uPaperStd, uFleckCell, uFleckN;",
   "uniform vec3 uTone0, uTone1, uTone2, uTone3, uTone4, uWarm, uCool, uPaperCol;",
+  "uniform vec4 uHalo;",   /* 墨晕圆：xy=圆心(舞台坐标) z=半径 w=强度 */
   NOISE,
   "vec3 toneColor(float t){",
   "  vec3 c = mix(uTone0, uTone1, smoothstep(0.04, 0.26, t));",
@@ -132,10 +136,17 @@ export const FS_COMP = [
   "    for (int i = 0; i < 12; i++) { acc += texture2D(uInk, vUv + uOff[i] * rad / uRes); }",
   "    ink = acc / 12.0;",
   "  }",
-  "  float washA = mix(0.50, 0.15, uRecede);",
+  "  float rad = length((p - uC) / uAB);",
+  "  float washA = mix(0.50, 0.15, max(uRecede, uEdgeRecede * smoothstep(0.25, 1.15, rad)));",   /* 退墨从边缘开始变薄 */
   "  float glyphA = mix(0.92, 0.86, uSharp) * (1.0 - uRecede);",
   "  float a = max(ink.r * washA, ink.a * glyphA);",
-  "  vec3 col = toneColor(ink.b);",
+  /* 墨晕圆：毛边由噪声决定（硬边圆是廉价的）；圆内是同一张墨的更淡一层，不引入新图 */
+  "  float hn2 = vnoise(p * 0.045) * 14.0 + (vnoise(p * 0.21) - 0.5) * 6.0;",
+  "  float hd = length(p - uHalo.xy) - uHalo.z + hn2;",
+  "  float hm = (1.0 - smoothstep(-7.0, 7.0, hd)) * uHalo.w;",
+  "  float hring = exp(-pow(hd / 3.5, 2.0)) * uHalo.w;",
+  "  a = a * mix(1.0, 0.5, hm) + hring * 0.16;",
+  "  vec3 col = mix(toneColor(ink.b), uTone0, hm * 0.55);",   /* 圆内往清墨偏 */
   "  float wc = vnoise(p * 0.0045 + 7.7);",
   "  col = mix(col, col * mix(uCool, uWarm, wc), 0.55);",
   "  vec2 puv = p / uPaperScale;",
@@ -144,7 +155,7 @@ export const FS_COMP = [
   "  float hy = texture2D(uPaper, puv + vec2(0.0, 1.0 / uPaperScale)).a - ph;",
   "  float micro = (ph - uPaperMean) / uPaperStd;",
   "  float microC = clamp(0.5 + 0.38 * micro, 0.0, 1.0);",
-  "  float bx = p.x + (p.y - uC.y) * 0.35;",
+  "  float bx = p.x + (p.y - uC.y) * uTilt;",   /* 光角：指针驱动时随 y 微变 */
   "  float band = exp(-pow((bx - uLightX) / uLightW, 2.0)) * uLightK;",
   "  vec3 N = normalize(vec3(-hx * 6.0, -hy * 6.0, 1.0));",
   "  vec3 Ld = normalize(vec3(0.92, -0.32, 0.62));",
@@ -187,11 +198,12 @@ export const FS_COMP = [
 
 export const INK_U = [
   "uRes", "uC", "uAB", "uOrigin", "uCam", "uBloom", "uImpact", "uGlyphK", "uSharp", "uConv", "uRecede", "uFocus", "uAniso", "uWet",
-  "uDropY", "uDropA", "uDropR", "uDropS", "uGRect", "uGlyph", "uPaper", "uPaperScale", "uPaperMean", "uPaperStd"
+  "uDropY", "uDropA", "uDropR", "uDropS", "uGRect", "uGlyph", "uPaper", "uPaperScale", "uPaperMean", "uPaperStd",
+  "uCreep", "uStain", "uDryCenter", "uGlyphWet"
 ];
 
 export const COMP_U = [
-  "uRes", "uC", "uOrigin", "uCam", "uInk", "uPaper", "uFleck", "uOff", "uDefocus", "uLightX", "uLightW", "uLightK", "uRecede", "uSharp", "uFade", "uPaperK",
+  "uRes", "uC", "uAB", "uOrigin", "uCam", "uInk", "uPaper", "uFleck", "uOff", "uDefocus", "uLightX", "uLightW", "uLightK", "uRecede", "uSharp", "uFade", "uPaperK", "uEdgeRecede", "uTilt", "uHalo",
   "uPaperScale", "uPaperMean", "uPaperStd", "uFleckCell", "uFleckN",
   "uTone0", "uTone1", "uTone2", "uTone3", "uTone4", "uWarm", "uCool", "uPaperCol"
 ];

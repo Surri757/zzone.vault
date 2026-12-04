@@ -37,3 +37,14 @@ dev-server.log.old
 
 # ZCode 工具的 dev 产物
 .zcode-dev-dist/
+
+# 验证产物、原型、截图、视频、报告：一律不进仓库
+.ink-verify/
+.next-main/
+components/ink-cat/**/proto/
+components/ink-cat/**/shots/
+components/ink-cat/**/video/
+components/ink-cat/**/*.png
+components/ink-cat/**/*.jpg
+components/ink-cat/**/*.mp4
+components/ink-cat/**/*.gif

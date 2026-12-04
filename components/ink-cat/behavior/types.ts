@@ -1,0 +1,105 @@
+/**
+ * 「墨」封面活猫 · 行为模块的对外契约（纯类型，运行时零依赖）。
+ * index.ts 原样再导出；渲染模块只依赖这里。
+ *
+ * 坐标与角度（全模块统一）：
+ * - 舞台坐标 = CSS px：x 向右、y 向下；z / lift = 离纸高度（px，向上为正）。
+ * - heading = atan2(dy, dx)：0 朝 +x，正方向 = 屏幕上顺时针（朝 +y 转）。
+ * - 猫的「右侧」= (-sin heading, cos heading)；腿序固定 [前左, 前右, 后左, 后右]。
+ * - scale = px / cm（1 cm = 1 个体型单位）：体型与步幅都按它缩放。
+ */
+
+export interface CatPose {
+  /** 根：身体中点（脊柱中点）的纸面投影；lift = 脊柱中点离纸高度 */
+  root: { x: number; y: number; heading: number; lift: number };
+  /** 脊柱关节：SPINE_JOINTS 个 [x,y,z] 平铺（0 = 颈根 … 末 = 臀 / 尾根） */
+  spine: number[];
+  /** 四条腿：foot = 足端 [x,y,z]；落地期间世界坐标冻结（不脚滑）。phase ∈ [0,1)：0 = 触地，0.5 = 离地，前半 = 支撑相 */
+  legs: { foot: [number, number, number]; phase: number }[];
+  /** 尾巴关节：TAIL_JOINTS 个 [x,y,z] 平铺（0 = 尾根 … 末 = 尾尖） */
+  tail: number[];
+  /** 头：yaw 相对身体朝向（与 heading 同向为正），pitch 正 = 鼻尖向下，roll 正 = 头向猫的左侧歪，jaw 0..1 张口 */
+  head: { yaw: number; pitch: number; roll: number; jaw: number };
+  /** 耳：[左, 右]；0 = 竖立，1 = 完全压平，负 = 前倾警觉 */
+  ears: [number, number];
+  /** px / cm */
+  scale: number;
+  /** 契约外的可选信号：身体绕脊柱轴的滚转（rad，正 = 腹面转向猫的左侧）；仅翻滚时非 0，渲染侧忽略也不影响其他行为 */
+  roll?: number;
+}
+
+/** 足端落地事件（供脚印与水波）：radius = 爪半径 px，strength 0..1（冲刺最重，挪步最轻），t = env.now */
+export interface FootEvent {
+  x: number;
+  y: number;
+  radius: number;
+  strength: number;
+  t: number;
+}
+
+export interface CatEnv {
+  /** 舞台尺寸 px */
+  stage: { w: number; h: number };
+  safe: { top: number; right: number; bottom: number; left: number };
+  /** 每个字的包围盒 + 墨量（0..1，粗笔画字 ink 大）；ch / line 的编号由渲染侧给，行为侧只原样回传 */
+  titleRects: { x: number; y: number; w: number; h: number; line: number; ch: number; ink: number }[];
+  /** 控件命中区（Enter / Replay / Sound）：猫可路过，但不得驻留 */
+  avoid: { x: number; y: number; w: number; h: number }[];
+  /** 秒 */
+  now: number;
+  /** false = 影片期间，猫不活动（姿态冻结、不产生事件、不消耗决策） */
+  active: boolean;
+}
+
+/** 调试快照（契约外）：原型 HUD 与抓帧脚本用 */
+export interface CatBrainDebug {
+  state: string;
+  t: number;
+  stT: number;
+  stDur: number;
+  round: number;
+  rollAt: number;
+  /** 体长 / 秒 */
+  speed: number;
+  gait: string;
+  hz: number;
+  cyc: number;
+  scale: number;
+  bodyLen: number;
+  charH: number;
+  inkThick: number;
+  /** 静止占比（窗口内 / 全程） */
+  restRatio: number;
+  restRatioAll: number;
+  ignoreUntil: number;
+  nextDecide: number;
+  toyStreak: number;
+  /** 空闲决策点 / 其中真正掷了骰的 / 掷出「理标题」的 / 等太久被放弃的 */
+  decisions: number;
+  rolls: number;
+  toyYes: number;
+  toyDropped: number;
+  toy: string | null;
+  frac: number[];
+  until: number[];
+  familiar: number[];
+  lineFirst: boolean[];
+  mouth: [number, number, number];
+  feet: { x: number; y: number; z: number; planted: boolean; phase: number }[];
+  log: string[];
+}
+
+export interface CatBrain {
+  update(dt: number, env: CatEnv): CatPose;
+  /** 本帧新落地事件（消费后由调用方清空；不清空时内部封顶 64 条） */
+  footEvents: FootEvent[];
+  /** 当前被啃的字及恢复时刻（ch / line 与 titleRects 一致，until = env.now 的时间轴） */
+  bitten: { ch: number; line: number; until: number }[];
+  /** 当前行为名（调试与抓帧用） */
+  state: string;
+  dispose(): void;
+  /** 契约外（可选）：抓帧 / 调试用。强制进入某个状态名，或 "toy:chew" / "toy:climb" / "toy:sleep" / "toy:runAlong" 强制一次玩具行为 */
+  force?(name: string): boolean;
+  /** 契约外（可选）：调试快照 */
+  debug?(): CatBrainDebug;
+}
