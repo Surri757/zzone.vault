@@ -74,7 +74,8 @@ function addEar(b: Builder, side: 1 | -1): void {
   const NV = 12;
   const bone = BONE_INDEX[side === 1 ? "earL" : "earR"];
   const head = BONE_INDEX.head;
-  const halfW = (v: number) => (W / 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 1.4)), 0.92);
+  /* 耳形：根部宽、耳尖圆（真猫的耳尖是圆的，不是尖刺） */
+  const halfW = (v: number) => (W / 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 2.1)), 0.72);
   const thick = (v: number) => 0.42 * (1 - v) + 0.1;
   const at = (u: number, v: number, inner: boolean): V3 => {
     const hw = halfW(v);
