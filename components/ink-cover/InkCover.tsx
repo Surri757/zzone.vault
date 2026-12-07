@@ -20,7 +20,7 @@ import { COMP_U, DISC12, FS_COMP, FS_INK, INK_U, VS } from "./shader";
 import { audioReady, playInkDrop, unlockAudio } from "./sound";
 import InkCat from "./InkCat";
 import type { CatEnv } from "../ink-cat/behavior/types";
-import type { CatFrame } from "../ink-cat/render";
+import type { Cat3DFrame } from "../ink-cat/cat3d/renderer";
 import type { InkCat as LiveCat } from "../ink-cat/integrate";
 
 const useIsoLayout = typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -647,17 +647,12 @@ export default function InkCover() {
         dropSounded = true;
         if (soundOnRef.current && !reducedRef.current && audioReady()) playInkDrop();
       }
-      /* 活猫：两段初始化各放进**不同的**静默窗口（显影后 2.52–3.20、侧光后 3.66–4.28），落款时刻淡入。
-         放在 requestIdleCallback 里会被推到 3.1 s 之后、砸在侧光窗口上（实测 450–579 ms）；
-         两段挤进同一个窗口会连成 750 ms、溢进侧光窗口，所以记下阶段一用掉的那个窗口。 */
-      if (catOn && !catFailed) {
-        const w = t >= 2.52 && t < 2.95 ? 0 : t >= 3.66 && t < 4.1 ? 1 : -1;
-        if (catStage === 0 && catMod && w >= 0) {
-          catStage1();
-          catS1Win = w;
-        } else if (catStage === 1 && w >= 0 && w !== catS1Win) {
-          catStage2();
-        }
+      /* 活猫：着色器编译已改成异步提交（KHR_parallel_shader_compile），主线程不再被卡住，
+         所以不再需要「放进静默窗口」—— 预演里已经提交过，这里只是兜底（?pre=off、短版影片、模块到得晚）。
+         就绪后由下面这行在落款时刻淡入。 */
+      if (catOn && !catFailed && catStage < 2 && catMod) {
+        catStage1();
+        catStage2();
       }
       if (cat && !catShown && t >= (S.sign ? S.sign[0] : S.total)) catShow();
       if (t >= S.total) {
@@ -686,6 +681,21 @@ export default function InkCover() {
       /* ?pre=off：跳过预演（仅用于对照复现：冷启动首访的两处卡顿会回来） */
       if (params.get("pre") === "off") return;
       dom.style.opacity = "0.003";
+      /* 猫：把第二个 WebGL 上下文、着色器程序的提交与网格构建都放进预演。
+         着色器提交只要 0.3 ms，编译在驱动线程并行进行（实测 rAF 间隔 ≤ 4.3 ms）；
+         网格构建（SDF 采样 + Surface Nets + 蒙皮权重）是一次性的 200 多毫秒主线程活儿，
+         必须落在预演里 —— 落到影片期间（模块到得晚、tick 里兜底初始化）实测是 125–142 ms 的主线程块。
+         所以这里**等模块到了再初始化**，不留给 tick 兜底。 */
+      if (catOn && !catFailed) {
+        catPrefetch();
+        try {
+          await Promise.resolve(catPending);
+        } catch {
+          /* 预取失败：catFailed 已置位 */
+        }
+        catStage1();
+        catStage2();
+      }
       /* 侧光窗口加密：管线键对渐变档位（LinearGradient4/8）、msaa-load 变体与光带位置敏感，
          预演点必须覆盖到实际会创建管线的那些状态（首轮只到 3.25/3.4 时 3.33 s 仍卡 117 ms） */
       const pts = [0.2, 0.7, 2.2, 4.4, 4.9, sched.total];
@@ -1142,7 +1152,7 @@ export default function InkCover() {
     let catManual = false;
     let catFailed = false;
     let catStage = 0; /* 0 未开始 / 1 上下文与字墨场就绪 / 2 猫已建好 */
-    let catS1Win = -1; /* 阶段一用掉的静默窗口（0 = 显影后，1 = 侧光后） */
+    let catReadyNow = false; /* 着色器已编译完成（猫的时钟从这一刻起算） */
     let catMod: typeof import("../ink-cat/integrate") | null = null;
     let catPending: Promise<unknown> | null = null;
     let catShown = false;
@@ -1292,7 +1302,7 @@ export default function InkCover() {
       };
     }
 
-    function catFrame(t: number): CatFrame {
+    function catFrame(t: number): Cat3DFrame {
       const st = lastDraw.st;
       return {
         cam: camNow,
@@ -1310,6 +1320,20 @@ export default function InkCover() {
     function catTick(now: number): void {
       catRaf = 0;
       if (!cat || !catGl || !L || disposed) return;
+      /* 着色器还在后台编译：只查一次完成状态（不阻塞主线程），不推进模拟、不画 */
+      if (!cat.ready()) {
+        catLast = 0;
+        catRaf = requestAnimationFrame(catTick);
+        return;
+      }
+      if (!catReadyNow) {
+        catReadyNow = true;
+        catT0 = now;
+        catNow = 0;
+        setCatReady(true);
+        setCatPaused(catPausedNow);
+        if (done || catForceActive || curT >= (S.sign ? S.sign[0] : S.total)) catShow();
+      }
       const dt = catLast ? Math.min(0.05, (now - catLast) / 1000) : 0.016;
       catLast = now;
       catNow = (now - catT0) / 1000;
@@ -1325,13 +1349,14 @@ export default function InkCover() {
     }
 
     function catRedraw(): void {
-      if (!cat || !catGl || !L) return;
+      if (!cat || !catGl || !L || !cat.ready()) return;
       cat.draw(catFrame(catNow));
     }
 
     function catShow(): void {
       const cv = catCanvasRef.current;
-      if (!cat || !cv) return;
+      /* 着色器没就绪不显示：tick 里每帧都会再调一次，就绪后自然淡入 */
+      if (!cat || !cv || !cat.ready()) return;
       if (!catShown) {
         catShown = true;
         cv.classList.add("is-on");
@@ -1383,7 +1408,8 @@ export default function InkCover() {
           preserveDrawingBuffer: true,
           powerPreference: "high-performance"
         };
-        const g = (cv.getContext("webgl", opts) || cv.getContext("experimental-webgl", opts)) as WebGLRenderingContext | null;
+        /* three.js（r163 起）只支持 WebGL2：优先 webgl2，拿不到就放弃猫（不留半只） */
+        const g = (cv.getContext("webgl2", opts) || cv.getContext("webgl", opts) || cv.getContext("experimental-webgl", opts)) as WebGLRenderingContext | null;
         if (!g) {
           catFailed = true;
           return;
@@ -1422,7 +1448,7 @@ export default function InkCover() {
           gl: catGl,
           stage: { w: L.w, h: L.h },
           grid,
-          seed: 20261203,
+          /* 不给 seed：行为层用时间种子，每次进入封面都是一只不同的猫（姿态组合 / 路线 / 节奏 / 花纹） */
           titleRects: catRects,
           inkField: catField,
           paused: catPausedNow,
@@ -1434,12 +1460,8 @@ export default function InkCover() {
           tune: Object.keys(tunePatch).length ? tunePatch : undefined,
           surface: params.get("surface") !== "0"
         });
-        catT0 = performance.now();
-        catNow = 0;
+        /* 着色器还在后台编译：猫的时钟与就绪状态都留给 catTick（编译完成后才开钟） */
         catStage = 2;
-        setCatReady(true);
-        setCatPaused(catPausedNow);
-        if (done || catForceActive || curT >= (S.sign ? S.sign[0] : S.total)) catShow();
       } catch (e) {
         catFailed = true;
         cat = null;
@@ -1453,6 +1475,7 @@ export default function InkCover() {
       catHide();
       cat.dispose();
       cat = null;
+      catReadyNow = false; /* 重建后着色器要重新编译，就绪状态复位 */
       catStage = 1;
       catStage2();
     }
@@ -1484,15 +1507,18 @@ export default function InkCover() {
     /* 抓帧 / 自检用（仅在带 ?capture / ?debug / ?t 时挂出）：确定性步进与状态读回 */
     if (params.has("capture") || params.has("debug") || params.has("t")) {
       (window as unknown as Record<string, unknown>).__cat = {
-        ready: () => !!cat,
+        ready: () => !!cat && cat.ready(),
         info: () => ({
-          ready: !!cat,
+          ready: !!cat && cat.ready(),
           shown: catShown,
           paused: catPausedNow,
           state: cat ? cat.brain.state : null,
           bitten: cat ? cat.brain.bitten : [],
           measure: cat ? cat.measure() : null,
           grid: cat ? cat.water.grid : 0,
+          /* 新猫的骨架读数（调试 / 验收用）：px/cm、根位置、脊柱跨度（cm） */
+          cat3d: cat && cat.cat3d ? cat.cat3d() : null,
+          stats: cat && cat.stats ? cat.stats() : null,
           canvas: catCanvasRef.current ? [catCanvasRef.current.width, catCanvasRef.current.height] : [0, 0],
           rects: catRects.length
         }),

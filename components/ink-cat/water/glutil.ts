@@ -1,6 +1,7 @@
 /**
  * WebGL1 小工具（零依赖）。水波与封面共用同一个上下文，所以每次进出都要保存/恢复状态。
  */
+import { submitProgram, type ProgramJob } from "../glprogram";
 
 export const VS = "attribute vec2 aPos;varying vec2 vUv;void main(){vUv=aPos*0.5+0.5;gl_Position=vec4(aPos,0.0,1.0);}";
 
@@ -17,24 +18,15 @@ export function compile(gl: WebGLRenderingContext, type: number, src: string): W
   return s;
 }
 
-export function link(gl: WebGLRenderingContext, fs: string): WebGLProgram {
-  const p = gl.createProgram();
-  if (!p) throw new Error("water: createProgram");
-  const v = compile(gl, gl.VERTEX_SHADER, VS);
-  const f = compile(gl, gl.FRAGMENT_SHADER, fs);
-  gl.attachShader(p, v);
-  gl.attachShader(p, f);
+/** 提交一个水波 program 的编译（不阻塞主线程）；aPos 固定在 0 号属性 */
+export function submitWater(gl: WebGLRenderingContext, fs: string): ProgramJob {
   /* 固定在 0 号属性：只需要保存/恢复这一个属性数组的状态 */
-  gl.bindAttribLocation(p, 0, "aPos");
-  gl.linkProgram(p);
-  gl.deleteShader(v);
-  gl.deleteShader(f);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(p) || "unknown";
-    gl.deleteProgram(p);
-    throw new Error("water: link " + log);
-  }
-  return p;
+  return submitProgram(gl, VS, fs, [["aPos", 0]], "water");
+}
+
+/** 同步版（提交后立刻校验）：等价于原来的同步写法 */
+export function link(gl: WebGLRenderingContext, fs: string): WebGLProgram {
+  return submitWater(gl, fs).finish();
 }
 
 /** 全屏四边形（三角形带） */

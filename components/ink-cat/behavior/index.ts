@@ -19,13 +19,19 @@ import { RULES, ToyBudget, escapeAvoid, hitAvoid, inBox, pickRoamTarget, safeBox
 import { IDLE, MOVING, RestBudget, TIMING, afterGroomNext, afterLookNext, afterSitNext, afterStandNext, arriveNext, type StateName } from "./fsm";
 import { chewPose, climbPhase, pickLieSpot, planToy, planToyKind, type ChewPose, type ClimbPhase, type ToyKind, type ToySite } from "./toys";
 import { TAU, angleDiff, clamp, clamp01, createRng, damp, dampAngle, easeOut, lerp, noise1, smooth, smoother, springStep, type Spring } from "./math";
+import { CoatState } from "./coat";
+import { breathLift, makeSecondary, stepSecondary } from "./secondary";
+import { makePersonality, resolveSeed } from "./variety";
 import type { CatBrain, CatBrainDebug, CatEnv, CatPose, FootEvent } from "./types";
 
-export type { CatEnv, CatPose, FootEvent, CatBrain, CatBrainDebug } from "./types";
+export type { CatEnv, CatPose, FootEvent, CatBrain, CatBrainDebug, CatSecondary, CatCoat } from "./types";
+export { COAT_PATTERNS, COAT_SWAP_MAX, COAT_SWAP_MIN } from "./coat";
+export { makePersonality, resolveSeed } from "./variety";
 export { BODY, LEG_COUNT, SPINE_JOINTS, TAIL_JOINTS, bodyScale, charHeight } from "./metrics";
 export { GAITS, LEG_FL, LEG_FR, LEG_HL, LEG_HR, pickGait, strideHz } from "./gait";
 export { solveTwoBone, inkCoverage, inkSurface, inkThickness } from "./ik";
 export { RULES } from "./rules";
+export { createRng } from "./math";
 export { TIMING, ODDS } from "./fsm";
 
 interface Goal {
@@ -54,16 +60,26 @@ const DEFAULT_DUR: Record<StateName, number> = {
   lie: 6,
   sleep: 12,
   roll: 3,
+  stretch: 3,
   chew: 5,
   climb: 3.5,
   runAlong: 3
 };
 
 export function createCatBrain(opts: { seed?: number; start?: { x: number; y: number; heading?: number } } = {}): CatBrain {
-  const seed = ((opts.seed ?? 20261203) >>> 0) || 1;
+  /* 没给种子 = 时间种子：每次进入封面都不同；给了种子 = 完全可复现（抓帧 / 回归用） */
+  const seed = resolveSeed(opts.seed);
   /* 宿主指定的入场点（舞台坐标）：夹进漫游安全区、不压控件才采用，否则回落到 findStart */
   const startHint = opts.start ? { x: opts.start.x, y: opts.start.y, heading: opts.start.heading } : null;
   const rng = createRng(seed);
+  /* 性格：转移概率 / 停留节奏 / 速度档 / 玩具兴趣，每次进入封面都不同（都在安全边界内） */
+  const persona = makePersonality(rng);
+  const secondary = makeSecondary();
+  const coat = new CoatState(rng, 0);
+  const landed: { leg: number; strength: number }[] = [];
+  let archCmNow = 0;
+  let attnT = 0;
+  let attn: { x: number; y: number } | null = null;
   const budget = new ToyBudget();
   const rest = new RestBudget();
   const tail = new TailChain(seed);
@@ -82,6 +98,10 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
   const chew: ChewPose = { yaw: 0, roll: 0, pitch: 0, jaw: 0, cycle: 0, biting: false };
   const climbPh: ClimbPhase = { stage: 0, k: 0 };
   const hips: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
+  /** 肩 / 髋关节位置 [x,y,z] × 4（z = 脊柱节点高度 − 关节下沉）：足端可达范围按它算 */
+  const jointPos: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  /** 关节相对脊柱节点的下沉（cm）：渲染腿长 46 单位、关节再下沉 7 单位，7 / 2.1 = 3.33 cm */
+  const JOINT_DROP_CM = 3.3;
   const homes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   const footEvents: FootEvent[] = [];
   const bitten: { ch: number; line: number; until: number }[] = [];
@@ -165,19 +185,23 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
   }
 
   function defaultDur(name: StateName): number {
+    /* 节奏系数只作用于静止状态：跑 / 减速 / 沿字跑 / 爬的时长是硬约束（单次奔跑 ≤ 3 s），不缩放 */
+    const k = persona.tempo;
     switch (name) {
       case "sit":
-        return rng.range(TIMING.sitMin, TIMING.sitMax);
+        return rng.range(TIMING.sitMin * k, TIMING.sitMax * k);
       case "stand":
-        return rng.range(TIMING.standMin, TIMING.standMax);
+        return rng.range(TIMING.standMin * k, TIMING.standMax * k);
       case "groom":
-        return rng.range(TIMING.groomMin, TIMING.groomMax);
+        return rng.range(TIMING.groomMin * k, TIMING.groomMax * k);
       case "look":
-        return rng.range(TIMING.lookMin, TIMING.lookMax);
+        return rng.range(TIMING.lookMin * k, TIMING.lookMax * k);
       case "lie":
-        return rng.range(TIMING.lieMin, TIMING.lieMax);
+        return rng.range(TIMING.lieMin * k, TIMING.lieMax * k);
       case "roll":
-        return rng.range(TIMING.rollMin, TIMING.rollMax);
+        return rng.range(TIMING.rollMin * k, TIMING.rollMax * k);
+      case "stretch":
+        return rng.range(TIMING.stretchMin, TIMING.stretchMax);
       default:
         return DEFAULT_DUR[name];
     }
@@ -297,18 +321,40 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
   }
 
   function startRun(env: CatEnv): void {
-    /* 速度档：走 60% / 小跑 30% / 冲刺 10%（走比跑多） */
+    /* 速度档：走 / 小跑 / 冲刺（走比跑多）。权重与速度区间每次进入封面都不同，但都夹在安全范围内 */
     const r = rng.next();
-    const cls = r < 0.6 ? 0 : r < 0.9 ? 1 : 2;
-    const vBL = cls === 0 ? rng.range(0.85, 1.3) : cls === 1 ? rng.range(1.7, 2.5) : rng.range(3.0, 3.9);
-    const dur = cls === 2 ? rng.range(1.2, 1.8) : rng.range(TIMING.runMin, TIMING.runMax);
+    const sh = persona.speedShare;
+    const cls = r < sh[0] ? 0 : r < sh[0] + sh[1] ? 1 : 2;
+    const vBL =
+      cls === 0
+        ? rng.range(persona.walkV[0], persona.walkV[1])
+        : cls === 1
+          ? rng.range(persona.trotV[0], persona.trotV[1])
+          : rng.range(persona.gallopV[0], persona.gallopV[1]);
+    /* 冲刺要 1.5–2.0 s：起步 0.5 s 才提速，太短跑不到袭步阈值（实测 1.2–1.8 s 时最高只到 2.89）；
+       上限压在 2.0 s：小屏上冲刺再长就会在控件区里穿过太久（实测 2.2 s 时 4.38 s > 2.5 s 的上限） */
+    const dur = cls === 2 ? rng.range(1.5, 2.0) : rng.range(TIMING.runMin, TIMING.runMax);
     let reach = vBL * bodyLen * Math.max(0.4, dur - 0.55);
     let t: { x: number; y: number } | null = null;
     for (let k = 0; k < 3 && !t; k++) {
-      /* 趴卧偏好：笔画最粗的字下方 */
-      t = rng.chance(0.45) ? pickLieSpot(env, budget, px, py, bodyLen, reach) : null;
+      /* 趴卧偏好：笔画最粗的字下方（冲刺不找趴卧位：太近，跑不到袭步速度） */
+      t = cls !== 2 && rng.chance(0.45) ? pickLieSpot(env, budget, px, py, bodyLen, reach) : null;
       if (!t) t = pickRoamTarget(env, px, py, bodyLen, reach, rng);
       if (!t) reach *= 0.5;
+    }
+    /* 冲刺只挑「够远且在前方」的目标：
+       - 太近：起步 0.5 s 才提速，还没跑起来就要减速；
+       - 在身后：整段都在原地转身（转身时速度被压到 0）。
+       两者都会让冲刺永远到不了 2.9 体长 / 秒的袭步阈值（实测最高只到 2.89）。 */
+    if (t && cls === 2) {
+      for (let k = 0; k < 5; k++) {
+        const d = Math.hypot(t.x - px, t.y - py);
+        const a = Math.abs(angleDiff(Math.atan2(t.y - py, t.x - px), heading));
+        if (d >= bodyLen * 2.8 && a <= 0.9) break;
+        const far = pickRoamTarget(env, px, py, bodyLen, reach * 1.7, rng);
+        if (!far) break;
+        t = far;
+      }
     }
     toy = null;
     toyStreak = 0; /* 一次普通闲逛打断「连续玩具行为」 */
@@ -448,7 +494,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
 
     /* —— 空闲决策点：猫自己决定理不理标题 —— */
     if (IDLE[cur] && now >= nextDecide) {
-      nextDecide = now + rng.range(RULES.decideMin, RULES.decideMax);
+      nextDecide = now + rng.range(persona.decide[0], persona.decide[1]);
       nDecide++;
       if (now >= ignoreUntil) {
         let site: ToySite | null = null;
@@ -463,7 +509,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
         }
         if (!site) {
           nRoll++;
-          if (rng.chance(rng.range(RULES.toyChanceMin, RULES.toyChanceMax))) {
+          if (rng.chance(rng.range(persona.toyChance[0], persona.toyChance[1]))) {
             nYes++;
             site = planToy(rng, env, budget, px, py, bodyLen, now);
           }
@@ -501,7 +547,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
       case "decel": {
         if (stT >= stDur) {
           goal = null;
-          const next = arriveNext(rng, rest.canMove(2.2));
+          const next = arriveNext(rng, persona.arrive, rest.canMove(2.2));
           if (next === "run") {
             /* 「立刻再跑」：中间只站 0.5–1.2 s 换气，避免连续位移连成一段超过 3 s */
             pendingRun = true;
@@ -515,7 +561,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
       }
       case "sit":
         if (stT >= stDur) {
-          enter(afterSitNext(rng));
+          enter(afterSitNext(rng, persona.afterSit));
           return;
         }
         break;
@@ -526,19 +572,24 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
             startRun(env);
             return;
           }
-          enter(afterStandNext(rng));
+          /* 起身前伸个懒腰 */
+          if (rng.chance(persona.stretch)) {
+            enter("stretch");
+            return;
+          }
+          enter(afterStandNext(rng, persona.afterStand));
           return;
         }
         break;
       case "groom":
         if (stT >= stDur) {
-          enter(afterGroomNext(rng));
+          enter(afterGroomNext(rng, persona.afterGroomLie));
           return;
         }
         break;
       case "look":
         if (stT >= stDur) {
-          enter(afterLookNext(rng));
+          enter(afterLookNext(rng, persona.afterLookLie));
           return;
         }
         break;
@@ -550,6 +601,11 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
           }
           if (rest.canMove(2.4) || lieExt >= 5) {
             lieExt = 0;
+            /* 趴够了先伸个懒腰再起身 */
+            if (rng.chance(persona.stretch)) {
+              enter("stretch");
+              return;
+            }
             startRun(env);
             return;
           }
@@ -560,12 +616,26 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
         break;
       case "roll":
         if (stT >= stDur) {
-          rollAt = round + 3 + rng.int(3); /* 每 3–5 轮打一次滚 */
+          rollAt = round + persona.rollEvery[0] + rng.int(persona.rollEvery[1] - persona.rollEvery[0] + 1); /* 每 3–5 轮打一次滚 */
           if (rest.canMove(2.4)) {
+            if (rng.chance(persona.stretch)) {
+              enter("stretch");
+              return;
+            }
             startRun(env);
             return;
           }
           enter("lie");
+          return;
+        }
+        break;
+      case "stretch":
+        if (stT >= stDur) {
+          if (rest.canMove(2.4)) {
+            startRun(env);
+            return;
+          }
+          enter("stand", rng.range(1.5, 3));
           return;
         }
         break;
@@ -733,6 +803,12 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
       jawT = 0.1 * s;
     } else if (cur === "climb") {
       pitchT = climbStage === 0 ? -0.4 : climbStage === 2 ? 0.25 : 0.1;
+    } else if (cur === "stretch") {
+      /* 伸懒腰：前伸时低头、微张嘴，耳朵前倾 */
+      const k = smooth(0, 0.9, stT) * (1 - smooth(stDur - 0.9, stDur, stT));
+      pitchT = P.headPitch - 0.12 * k;
+      jawT = 0.12 * k;
+      earT = -0.2;
     } else {
       /* 停顿：头慢慢游移，偶尔转一下（尾巴与耳朵继续动） */
       lookT -= dt;
@@ -773,6 +849,14 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     hips[5] = hpy - ry * hw;
     hips[6] = hpx + rx * hw;
     hips[7] = hpy + ry * hw;
+    const drop = JOINT_DROP_CM * scale;
+    const shz = pose.spine[5] - drop;
+    const hpz = pose.spine[17] - drop;
+    for (let i = 0; i < 4; i++) {
+      jointPos[i * 3] = hips[i * 2];
+      jointPos[i * 3 + 1] = hips[i * 2 + 1];
+      jointPos[i * 3 + 2] = i < 2 ? shz : hpz;
+    }
     const mx = shx + fx * 4 * scale;
     const my = shy + fy * 4 * scale;
     const mz = 11 * scale;
@@ -786,6 +870,9 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
       let hx = bx + fx * f + rx * s;
       let hy = by + fy * f + ry * s;
       let hz = (front ? P.frontZ : P.hindZ) * scale + hop;
+      /* 爪不许高过自己的关节（腿翻上去 = 反向弯折）：从翻滚 / 睡觉过渡过来时姿态还没跟上 */
+      const jz = front ? shz : hpz;
+      if (hz > jz) hz = jz;
       if (i === pawUp) {
         hx = lerp(hx, mx, P.paw);
         hy = lerp(hy, my, P.paw);
@@ -798,6 +885,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
   }
 
   function stepFeetNow(dt: number, env: CatEnv): void {
+    landed.length = 0;
     layoutFeet();
     const g = GAITS[gait];
     const moving = speed > 0.12 * bodyLen;
@@ -817,8 +905,13 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
         hips,
         homes,
         stepThreshold: bodyLen * 0.13,
+        /* 肩 / 髋关节位置（含 3.3 cm 下沉，与 integrate/bridge.ts 的骨架一致）与腿的可达长度：
+           足端到关节的三维距离不许超过腿长的 97%，超了就提前抬爪补一步 */
+        joints: jointPos,
+        legReach: (BODY.legUpper + BODY.legLower) * scale * 0.97,
         inkAt: (x, y) => inkSurface(env, x, y, inkThick),
         onLand: (leg, x, y, z, strength) => {
+          landed.push({ leg, strength }); /* 次级动作：落爪重量（即使离纸也算一次落地冲量） */
           if (z > 0.4 * scale) return; /* 离纸的爪不算落地（翻滚 / 舔毛抬爪） */
           /* 落在舞台外不产生事件：贴边转向时偶发（实测 seed 2 / 1280×720 / 1800 s 出现 1 次，x = −43 px）。
              舞台外没有纸，爪印与水波都无意义。 */
@@ -832,6 +925,12 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     ground = damp(ground, inkSurface(env, px, py, inkThick), 8, dt);
   }
 
+  function toyCenter(env: CatEnv): { x: number; y: number } | null {
+    if (!toy || !toy.rects.length) return null;
+    const r = env.titleRects[toy.rects[0]];
+    return r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : null;
+  }
+
   function mouthOf(): [number, number, number] {
     const yaw = heading + headYaw.x;
     const pitch = headPitch.x;
@@ -840,18 +939,26 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     return [pose.spine[0] + Math.cos(yaw) * c * hl, pose.spine[1] + Math.sin(yaw) * c * hl, pose.spine[2] - Math.sin(pitch) * hl];
   }
 
+  /** 袭步的脊柱屈伸（+1 = 收拢拱背，-1 = 伸展拉长）：后肢一对落地（周期 0–0.38）时收拢，前肢一对落地（0.5–0.88）时伸展 */
+  function gaitFlex(): number {
+    return gait === "gallop" && speed > 0.12 * bodyLen ? Math.cos((cyc - 0.2) * TAU) : 0;
+  }
+
   function buildSpine(): void {
     const fx = Math.cos(heading);
     const fy = Math.sin(heading);
     const rx = -fy;
     const ry = fx;
-    const asleep = cur === "sleep";
-    const breath = Math.sin((now * TAU) / (asleep ? 3.4 : 2.2)) * (asleep ? 0.5 : 0.26);
-    /* 袭步：脊柱随步态周期屈伸（收拢时拱背、伸展时拉长） */
-    const flex = gait === "gallop" && speed > 0.12 * bodyLen ? Math.sin(cyc * TAU) : 0;
+    const flex = gaitFlex();
+    /* 走 / 小跑：脊背随步伐的轻微起伏（幅度远小于袭步） */
+    const wave = gait !== "gallop" && speed > 0.12 * bodyLen ? Math.sin(cyc * TAU * 2) * clamp(speed / bodyLen, 0, 1) * 0.35 : 0;
     const bend = clamp(turnRate * 0.16, -0.5, 0.5);
-    const L = BODY.len * P.lenK * (1 + 0.05 * flex);
-    const arch = P.arch + breath + 2.2 * flex;
+    /* 拱背 = 收拢 = 身体变短；伸展 = 变长（原来符号写反了：拱背时反而拉长 5%） */
+    const L = BODY.len * P.lenK * (1 - 0.05 * flex);
+    const arch = P.arch + 2.2 * flex + wave;
+    archCmNow = arch + breathLift(secondary, 0.5);
+    const sinkF = secondary.sinkF.x;
+    const sinkH = secondary.sinkH.x;
     for (let k = 0; k < SPINE_JOINTS; k++) {
       const u = k / (SPINE_JOINTS - 1);
       const q = (u - 0.5) * 2;
@@ -861,7 +968,8 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
       const along = -q * 0.5 * L * scale;
       /* 转弯与蜷曲：两端都偏向同一侧（转弯时偏向内侧） */
       const lat = (bend * 8 + P.curl * 9) * q * q * scale;
-      const h = lerp(P.shoulderH, P.hipH, u) + arch * (1 - q * q);
+      /* 呼吸：胸腔起伏比腹部明显，沿脊柱有相位滞后；落爪重量：前肢落地肩微沉、后肢落地髋微沉（足端冻结，不引入脚滑） */
+      const h = lerp(P.shoulderH, P.hipH, u) + arch * (1 - q * q) + breathLift(secondary, u) + lerp(sinkF, sinkH, u);
       pose.spine[k * 3] = px + fx * along + rx * lat;
       pose.spine[k * 3 + 1] = py + fy * along + ry * lat;
       pose.spine[k * 3 + 2] = h * scale + ground + hop;
@@ -874,7 +982,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
 
   /** 头、耳、尾与腿的导出（足端算完之后再填） */
   function finishPose(dt: number): void {
-    const flex = gait === "gallop" && speed > 0.12 * bodyLen ? Math.sin(cyc * TAU) : 0;
+    const flex = gaitFlex();
     pose.head.yaw = headYaw.x;
     pose.head.pitch = headPitch.x;
     pose.head.roll = headRoll.x;
@@ -924,7 +1032,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     lastEnvNow = env.now;
     if (firstFrame) {
       firstFrame = false;
-      nextDecide = now + rng.range(RULES.decideMin, RULES.decideMax);
+      nextDecide = now + rng.range(persona.decide[0], persona.decide[1]);
       buildSpine();
       finishPose(0);
     }
@@ -937,6 +1045,30 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     stepHead(dt);
     buildSpine();
     stepFeetNow(dt, env);
+    /* 兴趣点：玩具行为盯着目标，否则每隔 4–9 s 换一个（多数时候是某个字，偶尔什么都不理） */
+    attnT -= dt;
+    if (attnT <= 0) {
+      attnT = rng.range(4, 9);
+      const rs = env.titleRects;
+      const r = rs.length && rng.chance(0.75) ? rs[rng.int(rs.length)] : null;
+      attn = r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : null;
+    }
+    stepSecondary(secondary, {
+      dt,
+      now,
+      state: cur,
+      speedBL: speed / bodyLen,
+      gait,
+      face: heading + headYaw.x,
+      hx: pose.spine[0],
+      hy: pose.spine[1],
+      interest: toy && toy.rects.length ? toyCenter(env) : attn,
+      archCm: archCmNow,
+      landed,
+      rng,
+      seed
+    });
+    coat.step(dt, now, rng);
     finishPose(dt);
     refreshBitten(env);
     return pose;
@@ -994,6 +1126,8 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
       until: budget.until.slice(),
       familiar: budget.familiar.slice(),
       lineFirst: budget.lineFirst.slice(),
+      hips: hips.slice(),
+      narrow,
       mouth: mouthOf(),
       feet: feet.map((f) => ({ x: f.x, y: f.y, z: f.z, planted: f.planted, phase: f.phase })),
       log: log.slice(-24)
@@ -1004,6 +1138,8 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     update,
     footEvents,
     bitten,
+    secondary: secondary.out,
+    coat: coat.out,
     state: cur,
     dispose,
     force,

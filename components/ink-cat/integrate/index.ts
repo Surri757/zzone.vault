@@ -10,15 +10,17 @@
  * 猫画布必须在标题 DOM 之上，否则猫会被字压住；DOM 文本本身保持可见（LCP 与无障碍由它承载）。
  */
 import { createCatBrain } from "../behavior";
-import type { CatBrain, CatEnv, CatPose as BehaviorPose } from "../behavior/types";
-import { CAT_RIG, createCatRenderer, solveSkeleton, type CatFrame, type CatPose as RenderPose } from "../render";
+import { submitProgram } from "../glprogram";
+import type { CatBrain, CatCoat, CatEnv, CatPose as BehaviorPose, CatSecondary } from "../behavior/types";
+import { createCat3DRenderer, type Cat3DFrame, type Cat3DRenderer } from "../cat3d/renderer";
+import { toCat3DState, type Cat3DState } from "../cat3d/pose";
+import { solveCat3D, type Solved } from "../cat3d/rig";
 import { createWater, type Water } from "../water";
 import { hasHighp, quad, restoreState, saveState } from "../water/glutil";
 import { BITE, BiteField, type BiteGlyph, type BiteMeasure } from "./bite";
-import { bridgePose, createBridgePose, RIG_UNITS_PER_CM } from "./bridge";
 import { SURFACE_U, SURFACE_VS, surfaceFS } from "./surface";
 
-export { BITE, RIG_UNITS_PER_CM };
+export { BITE };
 export type { BiteGlyph, BiteMeasure };
 
 export interface InkCatOptions {
@@ -51,6 +53,12 @@ export interface InkCatOptions {
 }
 
 export interface InkCat {
+  /** 全部着色器（猫体 / 水波 / 沉积 / 纸面层）是否编译链接完成；查询不阻塞主线程 */
+  ready(): boolean;
+  /** 猫的骨架读数（调试 / 验收用） */
+  cat3d(): { k: number; root: [number, number]; spanCm: number; mouth: [number, number] } | null;
+  /** WebGL 资源计数（验收「旧猫资源已释放」用） */
+  stats(): { geometries: number; textures: number; programs: number };
   /** W3C 2.2.2：常驻动画必须可暂停。默认播放；prefers-reduced-motion: reduce 下默认停。 */
   setPaused(paused: boolean): void;
   isPaused(): boolean;
@@ -59,9 +67,9 @@ export interface InkCat {
   /** 调试 / 抓帧：运行时改纸面层调参（不必重建） */
   setTune(patch: Record<string, number>): void;
   /** 画进当前帧缓冲：纸面层 + 猫 */
-  draw(frame: CatFrame): void;
+  draw(frame: Cat3DFrame): void;
   /** 只画纸面层（数值验证读回像素时用，避免猫挡住字） */
-  drawSurfaceOnly(frame: CatFrame): void;
+  drawSurfaceOnly(frame: Cat3DFrame): void;
   /** 啃痕硬约束的数值度量 */
   measure(): BiteMeasure;
   readonly brain: CatBrain;
@@ -70,6 +78,9 @@ export interface InkCat {
   readonly pausedByDefault: boolean;
   dispose(): void;
 }
+
+/** 封面斜俯视 35°：高度投影到屏幕上方用 sin35°（与新猫渲染器一致） */
+const SIN_T = Math.sin((35 * Math.PI) / 180);
 
 const DEFAULT_COLORS = {
   bg: [7 / 255, 9 / 255, 6 / 255] as [number, number, number],
@@ -122,36 +133,24 @@ export function createInkCat(opts: InkCatOptions): InkCat {
   let paused = typeof opts.paused === "boolean" ? opts.paused : reduced;
 
   const brain = createCatBrain({ seed: opts.seed, start: opts.start });
-  const renderer = createCatRenderer(gl, { maxDpr: 2 });
+  const r3d: Cat3DRenderer = createCat3DRenderer(gl);
+  let catState: Cat3DState | null = null;
+  let solved: Solved | null = null;
+  const lastMouth: [number, number] = [0, 0];
   /* 水波：16 位打包进 RGBA8，永不降级 —— createWater 失败会抛错，不做「静默关水波」 */
   const water = createWater(gl, { w: stage.w, h: stage.h, grid: opts.grid });
   const glyphs = markLineFirst(opts.titleRects);
   const bite = new BiteField(stage, glyphs, opts.inkField);
-  const pose: RenderPose = createBridgePose();
 
   /* —— 纸面层程序与纹理 —— */
   const precision = hasHighp(gl) ? "precision highp float;" : "precision mediump float;";
   const st0 = saveState(gl);
-  const prog = gl.createProgram();
-  if (!prog) throw new Error("ink-cat: createProgram");
-  const vs = gl.createShader(gl.VERTEX_SHADER);
-  const fs = gl.createShader(gl.FRAGMENT_SHADER);
-  if (!vs || !fs) throw new Error("ink-cat: createShader");
-  gl.shaderSource(vs, SURFACE_VS);
-  gl.compileShader(vs);
-  gl.shaderSource(fs, surfaceFS(precision));
-  gl.compileShader(fs);
-  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) throw new Error("ink-cat: vs " + (gl.getShaderInfoLog(vs) || ""));
-  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) throw new Error("ink-cat: fs " + (gl.getShaderInfoLog(fs) || ""));
-  gl.bindAttribLocation(prog, 0, "aPos");
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("ink-cat: link " + (gl.getProgramInfoLog(prog) || ""));
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
+  /* 提交编译（不阻塞主线程）：纸面层着色器在驱动线程并行编译，就绪后才取 uniform */
+  const jobSurface = submitProgram(gl, SURFACE_VS, surfaceFS(precision), [["aPos", 0]], "ink-cat");
+  let prog: WebGLProgram | null = null;
+  let surfReady = false;
+  let surfError: string | null = null;
   const U: Record<string, WebGLUniformLocation | null> = {};
-  for (const n of SURFACE_U) U[n] = gl.getUniformLocation(prog, n);
   const vbo = quad(gl);
 
   const mkTex = (linear: boolean): WebGLTexture => {
@@ -165,14 +164,53 @@ export function createInkCat(opts: InkCatOptions): InkCat {
     return t;
   };
   const align = gl.getParameter(gl.UNPACK_ALIGNMENT) as number;
+  /* 单通道纹理：WebGL2 上 LUMINANCE 已不可用，用 R8 / RED（片元里照样读 .r） */
+  const isGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+  const LUM_I = isGL2 ? gl.R8 : gl.LUMINANCE;
+  const LUM_F = isGL2 ? gl.RED : gl.LUMINANCE;
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   const inkTex = mkTex(true);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, opts.inkField.w, opts.inkField.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, opts.inkField.data);
+  gl.texImage2D(gl.TEXTURE_2D, 0, LUM_I, opts.inkField.w, opts.inkField.h, 0, LUM_F, gl.UNSIGNED_BYTE, opts.inkField.data);
   const biteTex = mkTex(true);
   const biteBytes = new Uint8Array(bite.w * bite.h);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, bite.w, bite.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, biteBytes);
+  gl.texImage2D(gl.TEXTURE_2D, 0, LUM_I, bite.w, bite.h, 0, LUM_F, gl.UNSIGNED_BYTE, biteBytes);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, align);
   restoreState(gl, st0);
+
+  /** 纸面层着色器就绪后校验并取 uniform；未就绪立即返回 false，不阻塞主线程 */
+  function ensurePrograms(): boolean {
+    if (surfReady) return true;
+    if (surfError) return false;
+    if (!jobSurface.done()) return false;
+    try {
+      const sp = jobSurface.finish();
+      for (const n of SURFACE_U) U[n] = gl.getUniformLocation(sp, n);
+      prog = sp;
+      surfReady = true;
+    } catch (e) {
+      surfError = e instanceof Error ? e.message : String(e);
+      if (typeof console !== "undefined") console.warn("[ink-cat] 纸面层着色器编译失败：" + surfError);
+    }
+    return surfReady;
+  }
+
+  /** 新猫的骨架读数（调试 / 验收用）：px/cm、根位置、脊柱跨度（cm）、嘴的舞台坐标 */
+  function cat3dInfo(): { k: number; root: [number, number]; spanCm: number; mouth: [number, number] } | null {
+    if (!catState || !solved) return null;
+    const a = catState.spine[0];
+    const b = catState.spine[3];
+    return {
+      k: catState.k,
+      root: [catState.root.x, catState.root.y],
+      spanCm: Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+      mouth: [lastMouth[0], lastMouth[1]]
+    };
+  }
+
+  /** 全部着色器（猫体 / 水波 / 沉积 / 纸面层）就绪才算就绪 */
+  function ready(): boolean {
+    return ensurePrograms() && water.ready() && r3d.ready();
+  }
 
   const tune: Record<string, number> = { ...SURFACE_TUNE, ...(opts.tune || {}) };
   const drawSurfaceOn = opts.surface !== false;
@@ -184,58 +222,72 @@ export function createInkCat(opts: InkCatOptions): InkCat {
   let lastEnv: CatEnv | null = null;
 
   function step(dt: number, env: CatEnv): void {
-    if (disposed) return;
+    /* 着色器还在后台编译：这一帧整个丢掉（不推进模拟），就绪后不会突然补步 */
+    if (disposed || !ready()) return;
     lastEnv = env;
     if (paused) return; /* 暂停：模拟整体不推进（猫、水波、脚印淡去、啃痕衰减都停） */
     const bp = brain.update(dt, env) as BehaviorPose;
-    bridgePose(bp, pose);
     const ev = brain.footEvents;
+
+    /* 骨架读数要在处理脚印之前算好：脚印与水波落点要按同一个 ratio 缩放 */
+    const b = brain as unknown as { secondary?: CatSecondary; coat?: CatCoat };
+    catState = toCat3DState(bp, b.secondary, b.coat);
+    solved = solveCat3D(catState);
+
     if (ev.length) {
-      water.deposit(ev);
-      water.step(dt, ev);
+      /* 行为层的躯干比猫长，足端按 ratio 收回；脚印与水波必须跟着脚走，否则脚印不落在脚下 */
+      const r = catState.ratio;
+      const ox = catState.root.x;
+      const oy = catState.root.y;
+      const list = r === 1 ? ev : ev.map((e) => ({ ...e, x: ox + (e.x - ox) * r, y: oy + (e.y - oy) * r }));
+      water.deposit(list);
+      water.step(dt, list);
       ev.length = 0;
     } else {
       water.step(dt, []);
     }
+
+    /* 嘴的舞台坐标：新猫用解算出来的嘴（猫局部厘米 → 舞台），旧猫用它的骨架 */
+    let mx = 0;
+    let my = 0;
+    let ok = false;
+    let biteScale = bp.scale;
+    if (catState && solved) {
+      /* 嘴的舞台坐标：猫局部厘米 → 舞台（沿朝向 / 横向分解，高度按 sin35° 投到屏幕上方） */
+      const k = catState.k;
+      const cs = Math.cos(catState.root.heading);
+      const sn = Math.sin(catState.root.heading);
+      const m = solved.mouth;
+      mx = catState.root.x + (m.x * cs - m.y * sn) * k;
+      my = catState.root.y + (m.x * sn + m.y * cs) * k - m.z * k * SIN_T;
+      ok = true;
+      biteScale = k;
+      lastMouth[0] = mx;
+      lastMouth[1] = my;
+    }
+
     /* 啃痕：只在「啃」的状态里、嘴压在字上时抬升阈值。
        落点用「渲染出来的嘴」而不是行为端自估的嘴 —— 两者差约 0.2 个头长，实测会把戳落到隔壁字、
        甚至行首字上被闸门全拒（106 次全拒、峰值只有 1.5%）。再夹进行为端正在啃的那个字的包围盒，
        行首字与邻字因此永远不会被误啃。 */
     if (brain.state === "chew" && env.active) {
-      let mx = 0;
-      let my = 0;
-      let ok = false;
-      const sk = solveSkeleton(pose) as unknown as { headC?: number[]; hf?: number[]; hu?: number[] };
-      const mh = CAT_RIG.headLen * pose.scale;
-      if (sk.headC && sk.hf && sk.hu) {
-        mx = sk.headC[0] + sk.hf[0] * mh - sk.hu[0] * 0.4 * mh;
-        my = sk.headC[1] + sk.hf[1] * mh - sk.hu[1] * 0.4 * mh;
-        ok = true;
-      } else {
-        const dbg = brain.debug ? brain.debug() : null;
-        if (dbg) {
-          mx = dbg.mouth[0];
-          my = dbg.mouth[1];
-          ok = true;
-        }
-      }
       const tgt = brain.bitten.length ? brain.bitten[0] : null;
-      const gl = tgt ? glyphs.find((q) => q.ch === tgt.ch && q.line === tgt.line) : undefined;
-      if (ok && gl && !gl.lineFirst) {
-        const padX = gl.w * 0.18;
-        const padY = gl.h * 0.18;
-        mx = Math.min(Math.max(mx, gl.x + padX), gl.x + gl.w - padX);
-        my = Math.min(Math.max(my, gl.y + padY), gl.y + gl.h - padY);
+      const g = tgt ? glyphs.find((q) => q.ch === tgt.ch && q.line === tgt.line) : undefined;
+      if (ok && g && !g.lineFirst) {
+        const padX = g.w * 0.18;
+        const padY = g.h * 0.18;
+        mx = Math.min(Math.max(mx, g.x + padX), g.x + g.w - padX);
+        my = Math.min(Math.max(my, g.y + padY), g.y + g.h - padY);
       }
-      if (ok) bite.stamp(mx, my, BITE.radiusCm * bp.scale, BITE.rate * dt, env.now);
+      if (ok) bite.stamp(mx, my, BITE.radiusCm * biteScale, BITE.rate * dt, env.now);
     } else {
       bite.endSession(env.now);
     }
     bite.decay(dt);
   }
 
-  function drawSurface(frame: CatFrame): void {
-    if (disposed) return;
+  function drawSurface(frame: Cat3DFrame): void {
+    if (disposed || !ensurePrograms() || !prog) return;
     const st = saveState(gl);
     const bs = gl.getParameter(gl.BLEND_SRC_RGB) as number;
     const bd = gl.getParameter(gl.BLEND_DST_RGB) as number;
@@ -246,7 +298,7 @@ export function createInkCat(opts: InkCatOptions): InkCat {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, biteTex);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, bite.w, bite.h, gl.LUMINANCE, gl.UNSIGNED_BYTE, bite.toBytes(biteBytes));
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, bite.w, bite.h, LUM_F, gl.UNSIGNED_BYTE, bite.toBytes(biteBytes));
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, align0);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb);
@@ -318,6 +370,9 @@ export function createInkCat(opts: InkCatOptions): InkCat {
     brain,
     water,
     bite,
+    ready,
+    cat3d: cat3dInfo,
+    stats: () => r3d.stats(),
     pausedByDefault: reduced,
     setPaused(p: boolean) {
       paused = !!p;
@@ -336,10 +391,10 @@ export function createInkCat(opts: InkCatOptions): InkCat {
         else tune[k] = v;
       }
     },
-    draw(frame: CatFrame) {
-      if (disposed) return;
+    draw(frame: Cat3DFrame) {
+      if (disposed || !ready()) return;
       if (drawSurfaceOn) drawSurface(frame);
-      renderer.draw(pose, frame);
+      if (solved && catState) r3d.draw(solved, catState, frame);
     },
     drawSurfaceOnly: drawSurface,
     measure() {
@@ -349,9 +404,9 @@ export function createInkCat(opts: InkCatOptions): InkCat {
       if (disposed) return;
       disposed = true;
       brain.dispose();
-      renderer.dispose();
+      r3d.dispose();
       water.dispose();
-      gl.deleteProgram(prog);
+      jobSurface.dispose();
       gl.deleteBuffer(vbo);
       gl.deleteTexture(inkTex);
       gl.deleteTexture(biteTex);

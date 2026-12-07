@@ -9,6 +9,44 @@
  * - scale = px / cm（1 cm = 1 个体型单位）：体型与步幅都按它缩放。
  */
 
+/**
+ * 次级动作通道：呼吸、眨眼、耳朵（抖动 / 转向）、胡须、脊背弓起、落爪重量。
+ *
+ * 新猫的适配层按这个画，**不依赖旧猫的 CatPose**（旧猫的契约保持原样不动）。
+ * 与 CatPose 一样：对象每帧复用（要留存请自行深拷贝），所有字段每帧更新一次。
+ *
+ * 更新频率：与 `brain.update(dt, env)` 同频（调用方给多少帧就更新多少帧）；
+ * `env.active === false`（影片期间）时整个通道冻结在最后一帧的值。
+ */
+export interface CatSecondary {
+  /** 呼吸相位 0..1 的周期值（胸腔起伏用）：胸腔扩张 = sin(breath × 2π) × breathAmp */
+  breath: number;
+  /** 呼吸强度 0..1（静止时高、奔跑时低但更急促） */
+  breathAmp: number;
+  /** 眨眼闭合度 0..1（0 = 睁，1 = 完全闭）。睡 / 舔毛 / 啃咬时有基础闭合度，不为 0 */
+  blink: number;
+  /** [左, 右] 耳朵抖动偏移（弧度，瞬态）：偶尔单耳抖一下，落地重时两耳同抖；稳态为 0 */
+  earTwitch: [number, number];
+  /** [左, 右] 耳朵朝向目标（弧度，-1..1，朝向兴趣方向）：正 = 朝猫的右侧转；无兴趣时回落到 0 附近 */
+  earTurn: [number, number];
+  /** 胡须摆动 [-1, 1]：正 = 前倾（嗅探 / 专注），负 = 后收；含呼吸带动的微摆 */
+  whisker: number;
+  /** 脊背弓起量 0..1（伸懒腰 / 弓背 / 袭步收拢）：0 = 平背，1 = 弓到极限 */
+  arch: number;
+  /** 四只爪的落地重量 [左前, 右前, 左后, 右后]，0..1：落地瞬间冲高再回弹，稳态为 0 */
+  pawWeight: [number, number, number, number];
+}
+
+/** 毛色与花纹状态（供渲染层画花纹；随时间缓慢变化） */
+export interface CatCoat {
+  /** 0 纯色 / 1 虎斑 / 2 奶牛 / 3 玳瑁 / 4 重点色 */
+  pattern: number;
+  /** 花纹随机种子（0..1 的小数，渲染层用它做噪声偏移）；连续变化（缓动逼近目标） */
+  seed: number;
+  /** 底色深浅 0..1（0 = 浅奶白，1 = 深墨）；连续变化（缓动逼近目标） */
+  tone: number;
+}
+
 export interface CatPose {
   /** 根：身体中点（脊柱中点）的纸面投影；lift = 脊柱中点离纸高度 */
   root: { x: number; y: number; heading: number; lift: number };
@@ -84,6 +122,10 @@ export interface CatBrainDebug {
   until: number[];
   familiar: number[];
   lineFirst: boolean[];
+  /** 肩 / 髋的纸面投影：[x,y] × 4（腿序同 legs），不变量检查用 */
+  hips: number[];
+  /** 四肢内收量 0..1（窄路径） */
+  narrow: number;
   mouth: [number, number, number];
   feet: { x: number; y: number; z: number; planted: boolean; phase: number }[];
   log: string[];
@@ -95,6 +137,10 @@ export interface CatBrain {
   footEvents: FootEvent[];
   /** 当前被啃的字及恢复时刻（ch / line 与 titleRects 一致，until = env.now 的时间轴） */
   bitten: { ch: number; line: number; until: number }[];
+  /** 次级动作通道（每帧更新，对象复用）：新猫的适配层按这个画，不依赖旧猫的 CatPose */
+  readonly secondary: CatSecondary;
+  /** 毛色与花纹（随时间缓慢变化，对象复用）：渲染层按这个画花纹 */
+  readonly coat: CatCoat;
   /** 当前行为名（调试与抓帧用） */
   state: string;
   dispose(): void;

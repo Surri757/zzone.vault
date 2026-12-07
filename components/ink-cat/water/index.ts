@@ -13,7 +13,8 @@
  * 采样高度场请用 sample.ts 的 WATER_GLSL（先解包再插值；双字节打包经不起硬件线性过滤）。
  */
 import { DEPOSIT_BODY, DEPOSIT_MAX, DEPOSIT_SCALE, INK_EPS, INK_TAU, MAX_PRINTS, WET_EPS, WET_TAU } from "./deposit";
-import { freeTarget, hasHighp, link, makeTarget, quad, restoreState, saveState, type Target } from "./glutil";
+import type { ProgramJob } from "../glprogram";
+import { freeTarget, hasHighp, makeTarget, quad, restoreState, saveState, submitWater, type Target } from "./glutil";
 import { QUEUE_MAX, makeHeading, makePrintBuf, makeSplatBuf, takePrints, takeSplats } from "./inject";
 import { CALM_BYTES, PACK_GLSL } from "./pack";
 import { DT, FIBER_ABSORB, FIBER_LO, MAX_STEPS, SPONGE_K, V_MAX, WAVE_BODY, waveConst } from "./wave";
@@ -48,6 +49,10 @@ export interface Water {
   depositTex(): WebGLTexture;
   /** 当前网格边长 */
   grid: number;
+  /** 着色器编译 / 链接是否完成（不阻塞主线程；未完成时 step / deposit 不推进模拟） */
+  ready(): boolean;
+  /** 着色器编译失败的原因（成功或尚未完成时为 null） */
+  error(): string | null;
   dispose(): void;
 }
 
@@ -90,16 +95,22 @@ export function createWater(
   /* 建资源与设常量都放在保存/恢复之间：封面在同一个上下文里画 INK / COMP，不能留下别人的绑定 */
   const precision = highp ? "precision highp float;" : "precision mediump float;";
   const st0 = saveState(gl);
-  let pWave: WebGLProgram;
-  let pDep: WebGLProgram;
+  let jobWave: ProgramJob;
+  let jobDep: ProgramJob;
   let vbo: WebGLBuffer;
   let sim: Target[];
   let dep: Target[];
-  let uw: Record<string, WebGLUniformLocation | null>;
-  let ud: Record<string, WebGLUniformLocation | null>;
+  /* 下面这几项要等着色器就绪才填：getUniformLocation 会阻塞到 link 完成，不能在提交阶段做 */
+  let pWave: WebGLProgram | null = null;
+  let pDep: WebGLProgram | null = null;
+  let uw: Record<string, WebGLUniformLocation | null> = {};
+  let ud: Record<string, WebGLUniformLocation | null> = {};
+  let progReady = false;
+  let progError: string | null = null;
   try {
-    pWave = link(gl, [precision, PACK_GLSL, WAVE_BODY].join("\n"));
-    pDep = link(gl, [precision, DEPOSIT_BODY].join("\n"));
+    /* 提交编译（不阻塞主线程）：编译在驱动线程并行进行，宿主每帧只查一次完成状态 */
+    jobWave = submitWater(gl, [precision, PACK_GLSL, WAVE_BODY].join("\n"));
+    jobDep = submitWater(gl, [precision, DEPOSIT_BODY].join("\n"));
     vbo = quad(gl);
     sim = [
       makeTarget(gl, grid, grid, false, CALM_BYTES),
@@ -110,42 +121,72 @@ export function createWater(
     restoreState(gl, st0);
     throw e;
   }
+  /* 提交与建资源都做完了：先把宿主状态还回去，着色器在后台继续编译 */
+  restoreState(gl, st0);
 
-  const U = (p: WebGLProgram, names: string[]) => {
+  const U = (prog: WebGLProgram, names: string[]) => {
     const bag: Record<string, WebGLUniformLocation | null> = {};
-    for (const n of names) bag[n] = gl.getUniformLocation(p, n);
+    for (const n of names) bag[n] = gl.getUniformLocation(prog, n);
     return bag;
   };
-  uw = U(pWave, ["uPrev", "uStage", "uGrid", "uTexel", "uA", "uKappa", "uDamp", "uSponge", "uEps", "uVScale", "uFiber", "uSplat", "uSplatAmp"]);
-  ud = U(pDep, ["uPrev", "uStage", "uFade", "uSeed", "uInk", "uWet", "uPrint", "uPrintS"]);
 
-  /* 静止常量只设一次 */
-  gl.useProgram(pWave);
-  gl.uniform1i(uw.uPrev, 0);
-  gl.uniform2f(uw.uStage, w, h);
-  gl.uniform1f(uw.uGrid, grid);
-  gl.uniform2f(uw.uTexel, 1 / grid, 1 / grid);
-  gl.uniform2f(uw.uA, K.ax, K.ay);
-  gl.uniform1f(uw.uKappa, K.kappa);
-  gl.uniform1f(uw.uDamp, K.damp);
-  gl.uniform2f(uw.uSponge, K.spongeW, SPONGE_K);
-  gl.uniform2f(uw.uEps, K.epsH, K.epsV);
-  gl.uniform2f(uw.uVScale, V_MAX * DT, 1 / (V_MAX * DT));
-  /* 纸纹场：局部刚度下限 / 局部阻尼调制上限（静态场，见 wave.ts） */
-  gl.uniform2f(uw.uFiber, FIBER_LO, FIBER_ABSORB);
-  gl.uniform4fv(uw.uSplat, splatBuf.xy);
-  gl.uniform1fv(uw.uSplatAmp, splatBuf.amp);
-  gl.useProgram(pDep);
-  gl.uniform1i(ud.uPrev, 0);
-  gl.uniform2f(ud.uStage, w, h);
-  gl.uniform4f(ud.uInk, INK_TAU, INK_EPS, 0, 0);
-  gl.uniform4f(ud.uWet, WET_TAU, WET_EPS, 0, 0);
-  gl.uniform1f(ud.uFade, 0);
-  gl.uniform1f(ud.uSeed, 0);
-  gl.uniform4fv(ud.uPrint, printBuf.xy);
-  gl.uniform1fv(ud.uPrintS, printBuf.s);
-
-  restoreState(gl, st0);
+  /**
+   * 着色器就绪后取 uniform 并设静止常量。
+   * 未就绪时立即返回 false（不阻塞主线程）；就绪后的 finish() 只是校验，几乎不花时间。
+   */
+  function ensurePrograms(): boolean {
+    if (progReady) return true;
+    if (progError) return false;
+    if (!jobWave.done() || !jobDep.done()) return false;
+    const st = saveState(gl);
+    let pw: WebGLProgram;
+    let pd: WebGLProgram;
+    let bagW: Record<string, WebGLUniformLocation | null>;
+    let bagD: Record<string, WebGLUniformLocation | null>;
+    try {
+      pw = jobWave.finish();
+      pd = jobDep.finish();
+      bagW = U(pw, ["uPrev", "uStage", "uGrid", "uTexel", "uA", "uKappa", "uDamp", "uSponge", "uEps", "uVScale", "uFiber", "uSplat", "uSplatAmp"]);
+      bagD = U(pd, ["uPrev", "uStage", "uFade", "uSeed", "uInk", "uWet", "uPrint", "uPrintS"]);
+      /* 静止常量只设一次 */
+      gl.useProgram(pw);
+      gl.uniform1i(bagW.uPrev, 0);
+      gl.uniform2f(bagW.uStage, w, h);
+      gl.uniform1f(bagW.uGrid, grid);
+      gl.uniform2f(bagW.uTexel, 1 / grid, 1 / grid);
+      gl.uniform2f(bagW.uA, K.ax, K.ay);
+      gl.uniform1f(bagW.uKappa, K.kappa);
+      gl.uniform1f(bagW.uDamp, K.damp);
+      gl.uniform2f(bagW.uSponge, K.spongeW, SPONGE_K);
+      gl.uniform2f(bagW.uEps, K.epsH, K.epsV);
+      gl.uniform2f(bagW.uVScale, V_MAX * DT, 1 / (V_MAX * DT));
+      /* 纸纹场：局部刚度下限 / 局部阻尼调制上限（静态场，见 wave.ts） */
+      gl.uniform2f(bagW.uFiber, FIBER_LO, FIBER_ABSORB);
+      gl.uniform4fv(bagW.uSplat, splatBuf.xy);
+      gl.uniform1fv(bagW.uSplatAmp, splatBuf.amp);
+      gl.useProgram(pd);
+      gl.uniform1i(bagD.uPrev, 0);
+      gl.uniform2f(bagD.uStage, w, h);
+      gl.uniform4f(bagD.uInk, INK_TAU, INK_EPS, 0, 0);
+      gl.uniform4f(bagD.uWet, WET_TAU, WET_EPS, 0, 0);
+      gl.uniform1f(bagD.uFade, 0);
+      gl.uniform1f(bagD.uSeed, 0);
+      gl.uniform4fv(bagD.uPrint, printBuf.xy);
+      gl.uniform1fv(bagD.uPrintS, printBuf.s);
+    } catch (e) {
+      progError = e instanceof Error ? e.message : String(e);
+      if (typeof console !== "undefined") console.warn("[water] 着色器编译失败：" + progError);
+      restoreState(gl, st);
+      return false;
+    }
+    restoreState(gl, st);
+    pWave = pw;
+    pDep = pd;
+    uw = bagW;
+    ud = bagD;
+    progReady = true;
+    return true;
+  }
 
   function draw() {
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -195,7 +236,8 @@ export function createWater(
     grid,
 
     step(dt: number, splats: FootEvent[]) {
-      if (disposed) return;
+      /* 着色器还没编译完：这一帧整个丢掉（不累加 acc），就绪后不会突然补步 */
+      if (disposed || !ensurePrograms()) return;
       let frame = dt > 0 ? dt : 0;
       if (frame > 0.5 && !warned) {
         warned = true;
@@ -237,7 +279,7 @@ export function createWater(
     },
 
     deposit(prints: FootEvent[]) {
-      if (disposed || !prints || !prints.length) return;
+      if (disposed || !ensurePrograms() || !prints || !prints.length) return;
       const st = saveState(gl);
       for (let i = 0; i < prints.length; i += MAX_PRINTS) {
         takePrints(prints, i, printBuf, heading);
@@ -262,8 +304,22 @@ export function createWater(
       for (const t of sim) freeTarget(gl, t);
       for (const t of dep) freeTarget(gl, t);
       gl.deleteBuffer(vbo);
-      gl.deleteProgram(pWave);
-      gl.deleteProgram(pDep);
+      if (progReady) {
+        gl.deleteProgram(pWave);
+        gl.deleteProgram(pDep);
+      } else {
+        /* 还没 finish 的 job 自己持有 program 与 shader，由它自己清 */
+        jobWave.dispose();
+        jobDep.dispose();
+      }
+    },
+
+    ready() {
+      return ensurePrograms();
+    },
+
+    error() {
+      return progError;
     }
   };
 }
