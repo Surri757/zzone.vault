@@ -101,7 +101,8 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
   /** 肩 / 髋关节位置 [x,y,z] × 4（z = 脊柱节点高度 − 关节下沉）：足端可达范围按它算 */
   const jointPos: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   /** 关节相对脊柱节点的下沉（cm）：渲染腿长 46 单位、关节再下沉 7 单位，7 / 2.1 = 3.33 cm */
-  const JOINT_DROP_CM = 3.3;
+  /** 肩关节相对颈根（脊柱第 0 关节）的位置：真猫的肩关节在胸前部，比颈根还靠前 2.2 cm */
+  const SHOULDER_U = -0.4;
   const homes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   const footEvents: FootEvent[] = [];
   const bitten: { ch: number; line: number; until: number }[] = [];
@@ -835,9 +836,11 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     const rx = -fy;
     const ry = fx;
     const inK = 1 - 0.55 * Math.max(narrow, P.stanceIn);
-    /* 肩 / 髋取脊柱第 2、第 6 个关节的纸面投影（转弯时脊柱是弯的，足端要跟着弯） */
-    const shx = pose.spine[3];
-    const shy = pose.spine[4];
+    /* 肩关节在颈根后方一点（脊柱第 0 与第 1 关节之间），髋关节在第 5 关节（臀前）：
+       与新猫的解剖一致；转弯时脊柱是弯的，足端要跟着弯 */
+    const shx = pose.spine[0] + (pose.spine[3] - pose.spine[0]) * SHOULDER_U;
+    const shy = pose.spine[1] + (pose.spine[4] - pose.spine[1]) * SHOULDER_U;
+    const shz0 = pose.spine[2] + (pose.spine[5] - pose.spine[2]) * SHOULDER_U;
     const hpx = pose.spine[15];
     const hpy = pose.spine[16];
     const hw = BODY.halfW * scale * inK;
@@ -849,9 +852,8 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     hips[5] = hpy - ry * hw;
     hips[6] = hpx + rx * hw;
     hips[7] = hpy + ry * hw;
-    const drop = JOINT_DROP_CM * scale;
-    const shz = pose.spine[5] - drop;
-    const hpz = pose.spine[17] - drop;
+    const shz = shz0 - BODY.dropFront * scale;
+    const hpz = pose.spine[17] - BODY.dropHind * scale;
     for (let i = 0; i < 4; i++) {
       jointPos[i * 3] = hips[i * 2];
       jointPos[i * 3 + 1] = hips[i * 2 + 1];
@@ -900,11 +902,12 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
         speed,
         heading,
         stanceLen: (speed * g.duty) / Math.max(0.3, hz),
-        stanceHalf: BODY.halfW * scale * (1 - 0.55 * Math.max(narrow, P.stanceIn)),
+        /* 行走时四肢收拢：真猫的步宽只有 3 cm 左右（左右脚印几乎在一条线上） */
+        stanceHalf: BODY.halfW * scale * (1 - 0.55 * Math.max(narrow, P.stanceIn)) * (1 - 0.5 * clamp(speed / (0.5 * bodyLen), 0, 1)),
         bodyLen,
         hips,
         homes,
-        stepThreshold: bodyLen * 0.13,
+        stepThreshold: bodyLen * 0.09,
         /* 肩 / 髋关节位置（含 3.3 cm 下沉，与 integrate/bridge.ts 的骨架一致）与腿的可达长度：
            足端到关节的三维距离不许超过腿长的 97%，超了就提前抬爪补一步 */
         joints: jointPos,
@@ -954,7 +957,7 @@ export function createCatBrain(opts: { seed?: number; start?: { x: number; y: nu
     const wave = gait !== "gallop" && speed > 0.12 * bodyLen ? Math.sin(cyc * TAU * 2) * clamp(speed / bodyLen, 0, 1) * 0.35 : 0;
     const bend = clamp(turnRate * 0.16, -0.5, 0.5);
     /* 拱背 = 收拢 = 身体变短；伸展 = 变长（原来符号写反了：拱背时反而拉长 5%） */
-    const L = BODY.len * P.lenK * (1 - 0.05 * flex);
+    const L = BODY.spineLen * P.lenK * (1 - 0.05 * flex);
     const arch = P.arch + 2.2 * flex + wave;
     archCmNow = arch + breathLift(secondary, 0.5);
     const sinkF = secondary.sinkF.x;

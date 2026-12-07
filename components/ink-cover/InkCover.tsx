@@ -20,8 +20,7 @@ import { COMP_U, DISC12, FS_COMP, FS_INK, INK_U, VS } from "./shader";
 import { audioReady, playInkDrop, unlockAudio } from "./sound";
 import InkCat from "./InkCat";
 import type { CatEnv } from "../ink-cat/behavior/types";
-import type { Cat3DFrame } from "../ink-cat/cat3d/renderer";
-import type { InkCat as LiveCat } from "../ink-cat/integrate";
+import type { CatFrame, InkCat as LiveCat } from "../ink-cat/integrate";
 
 const useIsoLayout = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -1302,18 +1301,14 @@ export default function InkCover() {
       };
     }
 
-    function catFrame(t: number): Cat3DFrame {
-      const st = lastDraw.st;
+    function catFrame(t: number): CatFrame {
       return {
+        res: L ? [L.w, L.h] : [1, 1],
         cam: camNow,
         origin: L ? [L.w / 2 + lastDraw.ox, L.h / 2 + lastDraw.oy] : [0, 0],
-        lightX: st ? st.lightX : 0,
-        lightW: L ? L.lightW : 1,
-        lightK: st ? st.lightK : 0,
-        tilt: lastDraw.tilt,
-        res: L ? [L.w, L.h] : [1, 1],
-        time: t,
-        lightPivotY: L ? L.cy : 0
+        /* 侧光方向（屏幕平面，y 向下）：与 createInkCat 的 lightDir 同一个常量 */
+        lightDir: [0.944, 0.33],
+        time: t
       };
     }
 

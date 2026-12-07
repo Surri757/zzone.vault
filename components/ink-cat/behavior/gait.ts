@@ -39,15 +39,15 @@ export const GAITS: Record<GaitName, Gait> = {
   /** 四拍侧序走：左后 0.00 → 左前 0.12 → 右后 0.50 → 右前 0.62（腿序 [前左, 前右, 后左, 后右]）。
    *  同侧后腿只领先前腿 0.12 周期（同侧近乎一起动），后爪直接踩进同侧前爪的印 → 脚印近乎单线。
    *  占空比 0.64（猫行走 0.6–0.65）；步幅 = 支撑行程 / duty = 0.656 体长，对齐肩髋间距，踩印才落得准 */
-  walk: { name: "walk", offsets: [0.12, 0.62, 0.0, 0.5], duty: 0.64, reach: 0.42, lift: 0.07, air: [], register: 0.92 },
+  walk: { name: "walk", offsets: [0.12, 0.62, 0.0, 0.5], duty: 0.62, reach: 0.5, lift: 0.07, air: [], register: 0.35 },
   /** 纯侧对步（两拍）：窄路径（字上）慢走时用，同侧前后腿一起迈 */
-  pace: { name: "pace", offsets: [0.0, 0.5, 0.06, 0.56], duty: 0.62, reach: 0.3, lift: 0.06, air: [], register: 0.45 },
+  pace: { name: "pace", offsets: [0.0, 0.5, 0.06, 0.56], duty: 0.62, reach: 0.34, lift: 0.06, air: [], register: 0.2 },
   /** 小跑：对角步 */
-  trot: { name: "trot", offsets: [0.0, 0.5, 0.5, 0.0], duty: 0.44, reach: 0.4, lift: 0.11, air: [], register: 0 },
+  trot: { name: "trot", offsets: [0.0, 0.5, 0.5, 0.0], duty: 0.44, reach: 0.44, lift: 0.11, air: [], register: 0 },
   /** 冲刺：袭步 —— 后肢一对先落地（后左 0.00 / 后右 0.06），前肢一对后落地（前左 0.50 / 前右 0.56），
    *  每对内只差 0.06 周期（近乎同时落地），两对之间留两个腾空期：[0.38, 0.50) 与 [0.88, 1.00)，各占 12%。
    *  占空比 0.32（猫奔跑 0.3–0.4）；支撑行程 0.36 体长 → 步幅 1.125 体长。 */
-  gallop: { name: "gallop", offsets: [0.5, 0.56, 0.0, 0.06], duty: 0.32, reach: 0.36, lift: 0.16, air: [[0.38, 0.5], [0.88, 1.0]], register: 0 }
+  gallop: { name: "gallop", offsets: [0.5, 0.56, 0.0, 0.06], duty: 0.32, reach: 0.4, lift: 0.16, air: [[0.38, 0.5], [0.88, 1.0]], register: 0 }
 };
 
 /** 按速度（体长 / 秒）选步态：走（四拍侧序）→ 小跑（对角步）→ 冲刺（袭步） */
@@ -234,6 +234,8 @@ export function stepFeet(feet: FootState[], p: FootPlan, ctx: FootCtx): void {
       f.x = damp(f.x, p.homes[i * 3], 22, dt);
       f.y = damp(f.y, p.homes[i * 3 + 1], 22, dt);
       f.z = damp(f.z, p.homes[i * 3 + 2], 22, dt);
+      /* 腾空时爪跟着身体走，同样不许被甩出腿的可达范围 */
+      clampOff(f, hx, hy, maxH * 0.94);
       f.phase = 0.75;
       continue;
     }
@@ -258,7 +260,7 @@ export function stepFeet(feet: FootState[], p: FootPlan, ctx: FootCtx): void {
            身体已经站起来了 —— 高度按指数趋近落回纸面（x / y 不动，所以不算脚滑） */
         f.z = damp(f.z, p.inkAt(f.x, f.y), 14, dt);
         /* 阈值取 0.88 × maxH：留 12% 余量，等足端真的超出可达范围之前就抬爪 */
-        if (off > maxH * 0.88 && f.wait > 0.01) {
+        if (off > maxH * 0.86 && f.wait > 0.01) {
           f.planted = false;
           f.fromX = f.x;
           f.fromY = f.y;
@@ -317,7 +319,7 @@ export function stepFeet(feet: FootState[], p: FootPlan, ctx: FootCtx): void {
           const ox = tx - bx;
           const oy = ty - by;
           const ol = Math.hypot(ox, oy);
-          const maxOff = p.bodyLen * 0.26;
+          const maxOff = p.bodyLen * 0.34;
           if (ol > maxOff) {
             tx = bx + (ox * maxOff) / ol;
             ty = by + (oy * maxOff) / ol;
@@ -328,12 +330,12 @@ export function stepFeet(feet: FootState[], p: FootPlan, ctx: FootCtx): void {
         /* 落点与摆动中的爪都夹在当前肩 / 髋够得到的水平范围内：
            换步态（相位表跳变）、急转弯、起步加速时预测会失准，不夹的话腿会被拉出 IK 范围。
            只动离地的爪，所以不引入脚滑；落地后仍然冻结。 */
-        /* 夹到 0.85 × maxH：落地那一刻离关节还有余量，身体再往前走几帧也不会超限 */
-        clampOff(f, hx, hy, maxH * 0.85);
+        /* 夹到 0.94 × maxH：落地那一刻离关节还有余量，身体再往前走几帧也不会超限 */
+        clampOff(f, hx, hy, maxH * 0.94);
         const e = smooth(0, 1, s);
         f.x = lerp(f.fromX, f.toX, e);
         f.y = lerp(f.fromY, f.toY, e);
-        clampOff(f, hx, hy, maxH * 0.85);
+        clampOff(f, hx, hy, maxH * 0.94);
         f.z = p.inkAt(f.x, f.y) + p.gait.lift * p.bodyLen * Math.sin(Math.PI * s);
         if (f.z > jz) f.z = jz; /* 爪不许高过关节（腿翻上去 = 反向弯折） */
         f.phase = 0.5 + 0.5 * s;
@@ -352,7 +354,7 @@ export function stepFeet(feet: FootState[], p: FootPlan, ctx: FootCtx): void {
       const err = Math.hypot(p.homes[i * 3] - f.x, p.homes[i * 3 + 1] - f.y);
       /* 原地转身（朝向玩具）时爪会被甩远：离肩 / 髋太远就抬爪补一步 */
       /* 阈值同样取 0.88 × maxH：留 12% 余量 */
-      const tooFar = Math.hypot(f.x - hx, f.y - hy) > maxH * 0.88;
+      const tooFar = Math.hypot(f.x - hx, f.y - hy) > maxH * 0.86;
       /* 落地的爪高度跟着「墨面 + 姿态目标高度」走（翻滚时抬爪、趴下时落回纸面） */
       f.z = damp(f.z, p.inkAt(f.x, f.y) + p.homes[i * 3 + 2], 14, dt);
       if (f.z > jz) f.z = jz; /* 爪不许高过关节（腿翻上去 = 反向弯折） */
@@ -377,11 +379,11 @@ export function stepFeet(feet: FootState[], p: FootPlan, ctx: FootCtx): void {
       const s = clamp01(f.airT / f.airDur);
       f.toX = p.homes[i * 3];
       f.toY = p.homes[i * 3 + 1];
-      clampOff(f, hx, hy, maxH * 0.85);
+      clampOff(f, hx, hy, maxH * 0.94);
       const e = smooth(0, 1, s);
       f.x = lerp(f.fromX, f.toX, e);
       f.y = lerp(f.fromY, f.toY, e);
-      clampOff(f, hx, hy, maxH * 0.85);
+      clampOff(f, hx, hy, maxH * 0.94);
       f.z = p.inkAt(f.x, f.y) + p.homes[i * 3 + 2] + f.apex * Math.sin(Math.PI * s);
       if (f.z > jz) f.z = jz; /* 爪不许高过关节（腿翻上去 = 反向弯折） */
       f.phase = 0.5 + 0.5 * s;

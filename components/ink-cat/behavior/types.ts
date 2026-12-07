@@ -83,6 +83,8 @@ export interface CatEnv {
   titleRects: { x: number; y: number; w: number; h: number; line: number; ch: number; ink: number }[];
   /** 控件命中区（Enter / Replay / Sound）：猫可路过，但不得驻留 */
   avoid: { x: number; y: number; w: number; h: number }[];
+  /** 猫的体长（px，鼻尖 → 尾根）。给了就用它定体型（宿主按屏幕上的大小给） */
+  catLen?: number;
   /** 秒 */
   now: number;
   /** false = 影片期间，猫不活动（姿态冻结、不产生事件、不消耗决策） */
