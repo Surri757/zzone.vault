@@ -61,8 +61,8 @@ const STAND: PostureT = {
   headRoll: 0,
   ear: 0,
   tailPitch: 0.32,
-  tailCurlYaw: 0.02,
-  tailCurlPitch: 0.035,
+  tailCurlYaw: 0.04,
+  tailCurlPitch: 0.07,
   tailSlack: 0.45
 };
 
@@ -73,16 +73,17 @@ export const POSTURES: Record<StateName, PostureT> = {
   /** 减速：步频降、尾上扬配重 */
   decel: mk({ shoulderH: 22.4, hipH: 20.6, arch: 1.2, headPitch: -0.06, ear: -0.1, tailPitch: 0.95, tailCurlPitch: 0.05, tailSlack: 0.5 }),
   /** 坐：前肢直立在肩下，后肢折在体侧，脊柱前高后低 */
-  sit: mk({ shoulderH: 22.5, hipH: 3.5, lenK: 0.5, arch: 8, frontFwd: -4.2, frontSide: 3.0, hindFwd: 4.3, hindSide: 3.6, headPitch: -0.06, ear: 0.05, tailPitch: -0.16, tailCurlYaw: 0.3, tailCurlPitch: 0, tailSlack: 0.85 }),
+  sit: mk({ shoulderH: 22.5, hipH: 5.5, lenK: 0.5, arch: 8, frontFwd: -4.2, frontSide: 3.0, hindFwd: 4.3, hindSide: 3.6, headPitch: -0.06, ear: 0.05, tailPitch: -0.16, tailCurlYaw: 0.3, tailCurlPitch: 0, tailSlack: 0.85 }),
   stand: mk({ ear: -0.1, tailPitch: 0.3 }),
   groom: mk({ shoulderH: 22.4, hipH: 11.5, lenK: 0.72, arch: 4.5, headPitch: 0.7, headRoll: 0.1, ear: 0.25, tailPitch: -0.12, tailCurlYaw: 0.16, tailSlack: 0.9 }),
   look: mk({ ear: -0.28, tailPitch: 0.2, tailSlack: 0.6 }),
-  /** 趴（狮身人面式）：前胸离地、前肢直立在肩下，后肢折在体侧 */
-  lie: mk({ shoulderH: 16.0, hipH: 6.5, lenK: 0.95, arch: 1.0, frontFwd: 3.5, frontSide: 3.0, hindFwd: 1.3, hindSide: 5.4, headPitch: 0.1, ear: 0.2, tailPitch: -0.12, tailCurlYaw: 0.14, tailSlack: 0.95 }),
+  /** 趴（狮身人面式）：前胸离地、前肢直立在肩下，后肢折在体侧。
+   *  骨盆坐在大腿上：尾根高 10.5 cm（不是贴地），后爪收在腹侧（半宽 4.4）而不是向外摊开 */
+  lie: mk({ shoulderH: 16.0, hipH: 10.5, lenK: 0.95, arch: 1.0, frontFwd: 9.0, frontSide: 3.0, hindFwd: 3.2, hindSide: 5.0, headPitch: 0.1, ear: 0.2, tailPitch: -0.12, tailCurlYaw: 0.14, tailSlack: 0.95 }),
   sleep: mk({ shoulderH: 6.5, hipH: 6.5, lenK: 0.75, arch: 1, curl: 1, frontFwd: -8.5, frontSide: 2.2, hindFwd: 1.3, hindSide: 2.6, headPitch: 0.55, headRoll: 0.3, ear: 0.45, tailPitch: -0.1, tailCurlYaw: 0.42, tailSlack: 1 }),
   roll: mk({ shoulderH: 7.5, hipH: 7.5, lenK: 0.92, arch: 0.8, roll: 1.3, frontFwd: -0.5, frontSide: 3.6, hindFwd: -2.2, hindSide: 4.0, frontZ: 7, hindZ: 8, headPitch: 0.2, headRoll: 0.9, ear: 0.6, tailPitch: -0.1, tailCurlYaw: 0.25, tailSlack: 1 }),
   /** 伸懒腰：前肢前伸、肩低臀高、背拱起（猫的「下犬式」），尾巴翘起 */
-  stretch: mk({ shoulderH: 14.0, hipH: 25.0, lenK: 1.04, arch: 3.2, frontFwd: 6.0, frontSide: 3.4, hindFwd: -4.0, hindSide: 3.8, headPitch: -0.32, ear: -0.15, tailPitch: 0.75, tailCurlPitch: 0.05, tailSlack: 0.55 }),
+  stretch: mk({ shoulderH: 17.0, hipH: 25.0, lenK: 1.04, arch: 3.2, frontFwd: 12.0, frontSide: 3.4, hindFwd: -4.0, hindSide: 3.8, headPitch: -0.32, ear: -0.15, tailPitch: 0.75, tailCurlPitch: 0.05, tailSlack: 0.55 }),
   chew: mk({ shoulderH: 22.6, hipH: 21.0, arch: 1.2, frontFwd: -1.0, frontSide: 3.4, headPitch: 0.72, ear: 0.3, tailPitch: 0.1, tailCurlYaw: 0.05, tailSlack: 0.6 }),
   climb: mk({ shoulderH: 22.2, hipH: 21.0, arch: 1.4, headPitch: -0.1, ear: -0.25, tailPitch: 0.55, tailSlack: 0.4 }),
   /** 沿字跑：四肢内收（stanceIn），背略拱 */

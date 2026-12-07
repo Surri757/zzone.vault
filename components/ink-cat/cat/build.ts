@@ -4,6 +4,7 @@
  */
 import { BONE_INDEX, BOUNDS, J, SIZE, mirror, type V3 } from "./anatomy";
 import { catField, computeSkin } from "./field";
+import { furFlow, furScale } from "./fur";
 import { surfaceNets } from "./mesher";
 
 export interface CatMesh {
@@ -17,6 +18,10 @@ export interface CatMesh {
   uv: Float32Array;
   /** 环境遮蔽（1 = 无遮挡）：沿法线向外取几个点看距离场，离表面越近越暗 */
   ao: Float32Array;
+  /** 毛流方向（单位向量，切平面内）：shell 毛发按它倾斜 */
+  flow: Float32Array;
+  /** 毛长比例（1 = 标准；鼻镜 / 眼睑 / 爪垫接近 0） */
+  furScale: Float32Array;
   indices: Uint32Array;
   vertexCount: number;
   /** 身体网格的顶点数（诊断用） */
@@ -65,22 +70,22 @@ class Builder {
 function addEar(b: Builder, side: 1 | -1): void {
   const base: V3 = side === 1 ? J.earBase : mirror(J.earBase);
   const U = norm([0.1, 0.4 * side, 0.91]);
-  const F0 = norm([0.8, 0.55 * side, 0.18]);
+  const F0 = norm([0.86, 0.48 * side, 0.18]);
   const R = norm(cross(U, F0));
   const F = norm(cross(R, U));
   const H = SIZE.earH;
   const W = SIZE.earW;
-  const NU = 11;
-  const NV = 12;
+  const NU = 24;
+  const NV = 18;
   const bone = BONE_INDEX[side === 1 ? "earL" : "earR"];
   const head = BONE_INDEX.head;
   /* 耳形：根部宽、耳尖圆（真猫的耳尖是圆的，不是尖刺） */
-  const halfW = (v: number) => (W / 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 2.1)), 0.72);
+  const halfW = (v: number) => (W / 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 2.4)), 0.62);
   const thick = (v: number) => 0.42 * (1 - v) + 0.1;
   const at = (u: number, v: number, inner: boolean): V3 => {
     const hw = halfW(v);
-    /* 耳窝：中间往后凹；耳尖略向后倾 */
-    const cup = -0.7 * (1 - u * u) * (1 - 0.45 * v) - 0.3 * v * v;
+    /* 耳窝：耳根深、耳尖浅的漏斗形（真猫的耳廓是锥形的，从侧面看得到耳背的宽度） */
+    const cup = -3.0 * Math.pow(Math.max(0, 1 - u * u), 0.62) * (1 - 0.6 * v) - 0.3 * v * v;
     const t = thick(v);
     const y = cup + (inner ? t / 2 : -t / 2);
     return add(add(add(base, R, u * hw), U, v * H), F, y);
@@ -126,7 +131,8 @@ function addEar(b: Builder, side: 1 | -1): void {
 /** 眼球：一个小球；uv = 相对视轴的（水平, 垂直），着色器据此画虹膜与竖瞳。 */
 function addEye(b: Builder, side: 1 | -1): void {
   const c: V3 = side === 1 ? J.eye : mirror(J.eye);
-  const fwd = norm([0.94, 0.32 * side, 0.06]);
+  /* 视轴向外偏约 35°：真猫的眼裂在头的前外侧，从侧面也看得见半个眼睛 */
+  const fwd = norm([0.82, 0.57 * side, 0.05]);
   const upv = norm([-0.06, 0, 1]);
   const right = norm(cross(upv, fwd));
   const up2 = norm(cross(fwd, right));
@@ -154,13 +160,15 @@ function addEye(b: Builder, side: 1 | -1): void {
 /** 胡须：每侧 4 根，从胡须垫向外前方散开；uv =（沿长度 0..1, 横向 -1..1）。 */
 function addWhiskers(b: Builder, side: 1 | -1): void {
   const head = BONE_INDEX.head;
-  const root: V3 = [22.2, 1.55 * side, 24.3];
+  const root: V3 = [22.9, 1.55 * side, 24.3];
   const specs: [number, number, number][] = [
-    /* [方位角（相对正前，弧度）, 仰角, 长度] */
-    [0.55, 0.12, 6.6],
-    [0.85, 0.02, 7.2],
-    [1.15, -0.08, 6.4],
-    [0.3, 0.22, 5.4]
+    /* [方位角（相对正前，弧度）, 仰角, 长度]：每侧 6 根，长短与角度各不相同 */
+    [0.5, 0.16, 6.8],
+    [0.78, 0.06, 7.4],
+    [1.02, -0.04, 7.0],
+    [1.25, -0.12, 6.0],
+    [0.28, 0.26, 5.2],
+    [0.64, -0.16, 5.6]
   ];
   for (const [az, el, len] of specs) {
     const dir = norm([Math.cos(az) * Math.cos(el), Math.sin(az) * side * Math.cos(el), Math.sin(el)]);
@@ -171,9 +179,9 @@ function addWhiskers(b: Builder, side: 1 | -1): void {
     const prev: number[] = [];
     for (let s = 0; s <= SEG; s++) {
       const t = s / SEG;
-      /* 微微下垂的弧 */
-      const p = add(add(root, dir, t * len), [0, 0, -1], 0.5 * t * t);
-      const hw = 0.085 * (1 - t) + 0.03;
+      /* 微微下垂的弧（越靠梢越弯） */
+      const p = add(add(root, dir, t * len), [0, 0, -1], 0.9 * t * t);
+      const hw = 0.075 * (1 - t) + 0.012;
       prev.push(b.vert(add(p, side2, -hw), upv, 4, t, -1, head));
       prev.push(b.vert(add(p, side2, hw), upv, 4, t, 1, head));
     }
@@ -204,9 +212,9 @@ export function buildCatMesh(cell = 0.25): CatMesh {
   addEye(b, -1);
   addWhiskers(b, 1);
   addWhiskers(b, -1);
-  /* 环境遮蔽：沿法线向外取 3 个点，被别的体块挡住的地方更暗（腿根、腋下、颈下） */
+  /* 环境遮蔽：沿法线向外取 3 个点（近 / 中 / 远），被别的体块挡住的地方更暗（腿根、腋下、颈下、腹下） */
   const ao = new Float32Array(b.count);
-  const HS = [0.5, 1.5];
+  const HS = [0.5, 1.4, 3.0];
   for (let v = 0; v < b.count; v++) {
     if (b.part[v] !== 0) {
       ao[v] = 1;
@@ -226,6 +234,16 @@ export function buildCatMesh(cell = 0.25): CatMesh {
     }
     ao[v] = 1 - Math.min(1, (occ / HS.length) * 1.1);
   }
+  /* 毛流方向 */
+  const flow = new Float32Array(b.count * 3);
+  for (let v = 0; v < b.count; v++) {
+    furFlow(b.part[v], [b.pos[v * 3], b.pos[v * 3 + 1], b.pos[v * 3 + 2]], [b.nor[v * 3], b.nor[v * 3 + 1], b.nor[v * 3 + 2]], flow, v * 3);
+  }
+  /* 毛长比例 */
+  const fur = new Float32Array(b.count);
+  for (let v = 0; v < b.count; v++) {
+    fur[v] = furScale(b.part[v], [b.pos[v * 3], b.pos[v * 3 + 1], b.pos[v * 3 + 2]]);
+  }
   const t1 = typeof performance !== "undefined" ? performance.now() : 0;
   return {
     positions: new Float32Array(b.pos),
@@ -235,6 +253,8 @@ export function buildCatMesh(cell = 0.25): CatMesh {
     part: new Float32Array(b.part),
     uv: new Float32Array(b.uv),
     ao,
+    flow,
+    furScale: fur,
     indices: new Uint32Array(b.idx),
     vertexCount: b.count,
     bodyVertices: body.vertexCount,

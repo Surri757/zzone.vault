@@ -101,6 +101,12 @@ export interface InkCat {
   dispose(): void;
 }
 
+/**
+ * 猫的侧光（猫的世界坐标：x 向右、y 远离观众、z 向上）：从右侧、略偏观众一侧、上方打过来。
+ * 水波高光仍用屏幕平面的 lightDir；猫要的是体积感 —— 光从侧面来，迎光面亮、腹下与远侧腿落在阴影里。
+ */
+const CAT_LIGHT: [number, number, number] = [0.78, -0.18, 0.6];
+
 const DEFAULT_COLORS = {
   bg: [7 / 255, 9 / 255, 6 / 255] as [number, number, number],
   print: [0.62, 0.6, 0.54] as [number, number, number],
@@ -447,7 +453,9 @@ export function createInkCat(opts: InkCatOptions): InkCat {
         res: [cv.width, cv.height],
         k: scale * dpr,
         elev,
-        light: [lightDir[0], lightDir[1], 0.75],
+        light: CAT_LIGHT,
+        /* 猫落在纸面上的软阴影：纸面是近黑的，压暗幅度取 0.5，只在脚下一圈读得出来 */
+        ground: { color: [0, 0, 0], shadowK: 0.5, opaque: false },
         time: frame.time,
         center: [frame.origin[0] * dpr, frame.origin[1] * dpr],
         zoom: frame.cam

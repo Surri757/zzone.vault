@@ -23,8 +23,8 @@ export const BODY = {
   /** 四肢左右半宽（站立）；行走时收窄到一半（真猫步宽约 3 cm） */
   halfW: 3.6,
   /** 腿的可达长度（肩 → 爪 / 髋 → 爪，三段骨链全长）：可达半径按三维距离算 */
-  legUpper: 11.6,
-  legLower: 11.6,
+  legUpper: 11.3,
+  legLower: 11.3,
   /** 脊柱到肩关节 / 髋关节的落差 */
   dropFront: 3.92,
   dropHind: 3.5,

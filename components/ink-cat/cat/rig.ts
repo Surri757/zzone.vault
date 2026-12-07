@@ -357,33 +357,9 @@ export function solveCat(st: CatState, out: Solved): Solved {
     const off = sub(jointBind, bindAnchor);
     /* 关节的「中立」位置：跟着脊柱走 */
     let joint = add(anchor, add(add(mul(aFwd, off[0]), mul(aLat, off[1])), mul(aUp, off[2])));
-    /* 足端（爪心）：足端落点 + 爪半径高度 */
-    const pawC: V3 = [foot[0], foot[1], foot[2] + 1.1];
-    const mcpOff: V3 = front ? MCP_OFF : MTP_OFF;
-    const pawOff: V3 = add(add(mul(aFwd, mcpOff[0]), mul(aLat, mcpOff[1] * side)), mul(aUp, mcpOff[2]));
-    /* 掌趾 / 跖趾关节 */
-    const distal: V3 = add(pawC, pawOff);
-    /* 远端一段（掌骨 / 跖骨）：站立时近乎竖直；关节放低（坐 / 趴 / 翻滚）时放平，
-       腕 / 飞节不许高过关节太多、也不许钻到地面以下；摆动时腕屈曲（爪拖在后面） */
-    const segLen = front ? L_MC : L_MT;
-    const bindHockZ = front ? J.carpus[2] : J.hock[2];
-    const hockZ = Math.min(bindHockZ + swing * 1.2, Math.max(0.9, joint[2] - 4.0));
-    const dz = Math.max(-segLen * 0.98, Math.min(segLen * 0.98, hockZ - distal[2]));
-    const horiz = Math.sqrt(Math.max(0, segLen * segLen - dz * dz)) * (1 - 0.8 * swing);
-    let hockOrCarpus: V3 = [distal[0] - aFwd[0] * horiz, distal[1] - aFwd[1] * horiz, distal[2] + dz];
-    /* 上两段够不到时：把远端一段转向关节（爪仍留在落点上，腕 / 飞节往关节方向收）——
-       腿向后伸展时飞节本来就在爪的前上方，站立方向那套放法只在腿近乎竖直时成立 */
-    const l1 = front ? L_HUM : L_FEM;
-    const l2 = front ? L_RAD : L_TIB;
-    if (len(sub(joint, hockOrCarpus)) > (l1 + l2) * 0.999) {
-      hockOrCarpus = add(distal, mul(norm(sub(joint, distal)), segLen));
-      if (hockOrCarpus[2] < 0.9) hockOrCarpus = [hockOrCarpus[0], hockOrCarpus[1], 0.9];
-    }
-    /* 上两段 IK：肩 → 肘 → 腕；髋 → 膝 → 飞节 */
-    /* pole 取水平前方：脊柱切线在坐 / 趴时是斜的，带上分量会把膝甩到后上方 */
-    const fwdFlat: V3 = norm([aFwd[0], aFwd[1], 0]);
-    const pole: V3 = front ? mul(fwdFlat, -1) : fwdFlat;
-    /* 肩胛浮动：前肢的肩关节随足端前后摆动绕肩胛顶转动 */
+    /* 肩胛浮动：前肢的肩关节随足端前后摆动绕肩胛顶转动。
+       必须先算 —— 腕的目标位置与「够不够得着」都按最终的肩关节算；
+       顺序反了的话，转弯时肩胛一摆，腕的目标就差出一两厘米，爪会滑离落点 */
     if (front) {
       const topBind: V3 = [SCAP_TOP[0], SCAP_TOP[1] * side, SCAP_TOP[2]];
       const topOff = sub(topBind, bindAnchor);
@@ -404,6 +380,34 @@ export function solveCat(st: CatState, out: Solved): Solved {
     } else {
       joint = add(joint, mul(aUp, -0.7 * w));
     }
+    /* 足端（爪心）：足端落点 + 爪半径高度 */
+    const pawC: V3 = [foot[0], foot[1], foot[2] + 1.1];
+    const mcpOff: V3 = front ? MCP_OFF : MTP_OFF;
+    const pawOff: V3 = add(add(mul(aFwd, mcpOff[0]), mul(aLat, mcpOff[1] * side)), mul(aUp, mcpOff[2]));
+    /* 掌趾 / 跖趾关节 */
+    const distal: V3 = add(pawC, pawOff);
+    /* 远端一段（掌骨 / 跖骨）：站立时近乎竖直；关节放低（坐 / 趴 / 翻滚）时放平，
+       腕 / 飞节不许高过关节太多、也不许钻到地面以下；摆动时腕屈曲（爪拖在后面） */
+    const segLen = front ? L_MC : L_MT;
+    const bindHockZ = front ? J.carpus[2] : J.hock[2];
+    /* 关节放低（趴 / 伸懒腰 / 睡）时腕 / 飞节更早放平：肩高 19 时不影响站姿，
+       肩高 12 时腕已经贴地，前臂与掌骨整段平放在地上（狮身人面式） */
+    const hockZ = Math.min(bindHockZ + swing * 1.2, Math.max(0.9, joint[2] - 9.0));
+    const dz = Math.max(-segLen * 0.98, Math.min(segLen * 0.98, hockZ - distal[2]));
+    const horiz = Math.sqrt(Math.max(0, segLen * segLen - dz * dz)) * (1 - 0.8 * swing);
+    let hockOrCarpus: V3 = [distal[0] - aFwd[0] * horiz, distal[1] - aFwd[1] * horiz, distal[2] + dz];
+    /* 上两段够不到时：把远端一段转向关节（爪仍留在落点上，腕 / 飞节往关节方向收）——
+       腿向后伸展时飞节本来就在爪的前上方，站立方向那套放法只在腿近乎竖直时成立 */
+    const l1 = front ? L_HUM : L_FEM;
+    const l2 = front ? L_RAD : L_TIB;
+    if (len(sub(joint, hockOrCarpus)) > (l1 + l2) * 0.999) {
+      hockOrCarpus = add(distal, mul(norm(sub(joint, distal)), segLen));
+      if (hockOrCarpus[2] < 0.9) hockOrCarpus = [hockOrCarpus[0], hockOrCarpus[1], 0.9];
+    }
+    /* 上两段 IK：肩 → 肘 → 腕；髋 → 膝 → 飞节 */
+    /* pole 取水平前方：脊柱切线在坐 / 趴时是斜的，带上分量会把膝甩到后上方 */
+    const fwdFlat: V3 = norm([aFwd[0], aFwd[1], 0]);
+    const pole: V3 = front ? mul(fwdFlat, -1) : fwdFlat;
     out.poles[leg * 3] = pole[0];
     out.poles[leg * 3 + 1] = pole[1];
     out.poles[leg * 3 + 2] = pole[2];
