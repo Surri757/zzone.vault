@@ -3,55 +3,60 @@
  *
  * 每根毛是一个实例：毛根（绑定坐标）+ 毛流方向 + 表面法线 + 毛长 / 粗细 / 抬起角 / 随机 id；
  * 顶点着色器里沿「毛流 + 抬起角」长出一条面向镜头的细带，片元里给软边与根深梢浅。
- * 毛色按**毛根**的绑定坐标算 —— 黑白交界因此是一根根毛的混合，不是一条渐变带。
+ * 毛色按**毛根**的绑定坐标算（每根毛再各自偏一点）—— 黑白交界因此是一根根毛的参差，不是一条渐变带。
  *
- * 尺度：封面约 6.65 px/cm、盲测图约 9.5 px/cm —— 单根毛 0.035 cm ≈ 0.33 px，远小于一个像素；
- * 所以要靠数量（15 万根）叠出毛被：每平方厘米约 60 根，轮廓处是密而细的绒边。
- * 10% 是针毛：更长、更粗、抬得更高，轮廓处探出来的长毛就是它。
+ * 尺度：封面约 6.65 px/cm、盲测图约 9.5 px/cm —— 单根毛 0.03 cm ≈ 0.29 px，远小于一个像素；
+ * 所以要靠数量（40 万根）叠出毛被：每平方厘米约 150 根，轮廓处是密而细的绒边。
+ * 短毛家猫的毛被是「贴身、平顺、极细密」：躯干毛长 0.7–1.0 cm、抬起角 0.07–0.17 rad，
+ * 脸与头更短（0.35–0.65 cm），只在轮廓边缘有一层细绒 —— 毛长、抬起角一大就成毛绒玩具。
  */
-import { HEAD, J, type V3 } from "./anatomy";
+import { HEAD, J, TAIL_PTS, type V3 } from "./anatomy";
 
 export const FUR = {
   /** 底绒根数 */
-  under: 180000,
-  /** 针毛根数（约 10%） */
-  guard: 20000,
+  under: 415000,
+  /** 针毛根数（约 6%）：只比底绒略长、略粗、略抬，轮廓上的绒尖靠它，但不该戳出一根根长毛 */
+  guard: 25000,
   /** 底绒毛长（cm）范围：短毛家猫的毛是贴伏的，长了整只猫会显得臃肿、像长毛猫或毛绒玩具 */
-  len: [1.0, 1.45] as const,
+  len: [0.72, 1.0] as const,
   /** 针毛毛长（cm）范围 */
-  guardLen: [1.9, 2.5] as const,
+  guardLen: [0.92, 1.24] as const,
   /** 每根毛的段数（实例化模板：每根毛 (seg+1)*2 个顶点，全猫共用一份） */
   seg: 4,
-  /** 底绒 / 针毛的粗细（cm）：真实短毛猫的毛丝约 0.035 cm，盲测尺度下 0.33 px */
-  width: 0.035,
-  guardWidth: 0.05,
+  /** 底绒 / 针毛的粗细（cm）：真实短毛猫的毛丝约 0.03–0.06 cm；屏幕上由 minPx 撑到约 1 px，
+      这里的数值决定每根毛的墨量（太细就会从毛丝之间漏出皮肤层） */
+  width: 0.038,
+  guardWidth: 0.045,
   /** 抬起角（弧度）范围：毛离开表面的角度；越靠梢越贴伏。轮廓绒边 ≈ 毛长 × sin(抬起角) */
-  lift: [0.2, 0.36] as const,
-  guardLift: [0.34, 0.56] as const,
+  lift: [0.07, 0.17] as const,
+  guardLift: [0.13, 0.26] as const,
   /** 毛丝在切平面内的随机偏角（弧度）：毛流不是一根根平行线 */
-  frizz: 0.21,
-  /** 低频毛流扰动：按绑定坐标的 3D 噪声，频率（/cm）与幅度（弧度）—— 相邻区域的毛流差 10–25° */
+  frizz: 0.1,
+  /** 低频毛流扰动：按绑定坐标的 3D 噪声，频率（/cm）与幅度（弧度）—— 相邻区域的毛流差几度 */
   flowLowFreq: 0.25,
-  flowLow: 0.17,
-  /** 中频毛流扰动：频率（/cm）与幅度（弧度）—— 把单根毛的偏角放大到 ±0.35 rad 左右 */
+  flowLow: 0.11,
+  /** 中频毛流扰动：频率（/cm）与幅度（弧度） */
   flowMidFreq: 1.5,
-  flowMid: 0.2,
-  /** 毛簇：Poisson 盘的半径（cm）—— 约 0.5–0.9 cm 一簇 */
-  clump: 0.82,
-  /** 毛簇的收拢强度：毛梢向簇心拉过去多少（1 = 毛梢全部并到簇心）；针毛只收一半，从簇梢里探出来 */
-  clumpPull: 0.55,
+  flowMid: 0.1,
+  /** 毛簇：Poisson 盘的半径（cm）—— 约 0.4–0.6 cm 一簇 */
+  clump: 0.55,
+  /** 毛簇的收拢强度：毛梢向簇心拉过去多少（1 = 毛梢全部并到簇心）；针毛只收一半，从簇梢里探出来。
+      毛长缩到 0.7–1.0 cm 之后，0.5 的收拢会把一簇簇毛读成鱼鳞 / 鸡毛掸子，压到 0.28 只留一点成束的走向 */
+  clumpPull: 0.28,
   /** 毛长的随机量：毛长 × (1 ± lenJitter)，均值不变（轮廓参差，不加长） */
-  lenJitter: 0.38,
-  /** 毛梢保留的宽度比例（0.35 = 末端还有 35% 宽，不再收成尖刺） */
-  tipWidth: 0.35,
-  /** 毛梢 alpha 渐隐的起点（沿毛长 0..1）：从这儿开始一路淡到梢 */
-  tipFade: 0.45,
+  lenJitter: 0.3,
+  /** 毛梢保留的宽度比例（0.55 = 末端还有 55% 宽，不再收成尖刺；收得太细会漏出皮肤层） */
+  tipWidth: 0.55,
+  /** 毛梢 alpha 渐隐的起点（沿毛长 0..1）：从这儿开始一路淡到梢（太早淡掉会漏出皮肤层） */
+  tipFade: 0.72,
   /** 油脂光泽（Kajiya-Kay 宽波瓣）：指数越小越宽，强度要克制 —— 宽而淡才是油亮，窄而亮就是塑料 */
   oilPow: 4.0,
   oilBlack: 0.62,
   oilWhite: 0.1,
   /** 屏幕空间最小宽度（px）：毛丝展开到至少这么宽，alpha 按「真实宽度 / 展开宽度」等比缩小 */
-  minPx: 1.15,
+  minPx: 1.05,
+  /** 花色采样的每根毛偏移半径（cm）：黑白交界因此是 0.6–1.0 cm 宽的毛丝级参差，不是一条硬边 */
+  coatJitter: 0.42,
   /** 皮肤层的毛囊场（沿毛流拉长的噪声）：皮肤只露在毛丝之间，当底色用 */
   density: 4.0,
   long: 0.14
@@ -65,80 +70,151 @@ const smooth = (a: number, b: number, v: number): number => {
   return t * t * (3 - 2 * t);
 };
 
-/** 毛流方向：按部位给一个「目标方向」，再投到切平面上。 */
-export function furFlow(part: number, bind: [number, number, number], normal: [number, number, number], out: Float32Array, o: number): void {
-  let tx = 0;
-  let ty = 0;
-  let tz = 0;
-  /* 第二方向：主方向与法线平行时投影会退化成零向量（毛丝只能顺着法线长，从正面看就是一块秃斑 + 放射状毛旋），
-     所以再给一个与主方向不共线的备用方向，按各自的投影强度加权 */
-  let sx = 0;
-  let sy = 0;
-  let sz = 0;
-  if (part === 1 || part === 2) {
-    /* 耳：朝耳尖（向上、略向外）；备用：朝下 */
-    tx = 0.1;
-    ty = Math.sign(bind[1]) * 0.4;
-    tz = 1;
-    sz = -1;
-  } else if (bind[2] < 12.5 && bind[0] > -24) {
-    /* 四肢：毛朝下；备用：朝后 */
-    tz = -1;
-    sx = -1;
-  } else {
-    /* 躯干 / 头 / 尾：毛朝后（尾根方向），腹部略朝下；备用：朝下 */
-    tx = -1;
-    tz = -0.25;
-    sz = -1;
+/**
+ * 尾轴（绑定姿态）：离 p 最近的折线段的方向（指向尾尖）与到轴的距离。
+ * 方向按各段距离加权混合，段与段之间没有折角 —— 尾巴上的毛流因此是连续的一条线。
+ */
+export function tailAxis(p: V3, dir: V3, o = 0): number {
+  let best = Infinity;
+  let dx = -1;
+  let dy = 0;
+  let dz = 0;
+  let wx = 0;
+  let wy = 0;
+  let wz = 0;
+  for (let i = 0; i < TAIL_PTS.length - 1; i++) {
+    const a = TAIL_PTS[i];
+    const b = TAIL_PTS[i + 1];
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    const ez = b[2] - a[2];
+    const l2 = ex * ex + ey * ey + ez * ez;
+    let t = ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey + (p[2] - a[2]) * ez) / l2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = a[0] + ex * t - p[0];
+    const qy = a[1] + ey * t - p[1];
+    const qz = a[2] + ez * t - p[2];
+    const d2 = qx * qx + qy * qy + qz * qz;
+    if (d2 < best) {
+      best = d2;
+      const l = Math.sqrt(l2);
+      dx = ex / l;
+      dy = ey / l;
+      dz = ez / l;
+    }
+    const w = 1 / ((d2 + 0.36) * (d2 + 0.36));
+    const l = Math.sqrt(l2);
+    wx += (ex / l) * w;
+    wy += (ey / l) * w;
+    wz += (ez / l) * w;
   }
+  const wl = Math.hypot(wx, wy, wz);
+  if (wl > 1e-9) {
+    dir[o] = wx / wl;
+    dir[o + 1] = wy / wl;
+    dir[o + 2] = wz / wl;
+  } else {
+    dir[o] = dx;
+    dir[o + 1] = dy;
+    dir[o + 2] = dz;
+  }
+  return Math.sqrt(best);
+}
+
+/** 这根毛在不在尾巴上（0..1）：到尾轴的距离 + 尾根之后的 x */
+export function tailWeight(p: V3, dist: number): number {
+  return smooth(2.9, 1.9, dist) * smooth(-19.0, -21.5, p[0]);
+}
+
+/** 四肢的权重（0..1）：与毛流里的分界一致，毛长与毛流因此在同一处过渡 */
+function limbWeight(p: V3): number {
+  return smooth(13.5, 9.5, p[2]) * smooth(-25.5, -22.0, p[0]);
+}
+
+const TAIL_DIR: V3 = [0, 0, 0];
+
+/**
+ * 毛流方向：按部位给一个「目标方向」，再投到切平面上。
+ * 躯干 / 四肢 / 尾三个目标方向按权重混合（权重是连续的），所以分界处毛流是连续过渡的，
+ * 不会像以前那样在 z = 12.5、x = -24 这两条线上突然折 90° —— 黑白交界正好压在那两条线上，
+ * 毛流一折，交界处就读成「毛向两侧乱炸」。
+ */
+export function furFlow(part: number, bind: [number, number, number], normal: [number, number, number], out: Float32Array, o: number): void {
   const nx = normal[0];
   const ny = normal[1];
   const nz = normal[2];
-  const d1 = tx * nx + ty * ny + tz * nz;
-  const ax = tx - nx * d1;
-  const ay = ty - ny * d1;
-  const az = tz - nz * d1;
-  const l1 = Math.hypot(ax, ay, az);
-  const d2 = sx * nx + sy * ny + sz * nz;
-  const bx = sx - nx * d2;
-  const by = sy - ny * d2;
-  const bz = sz - nz * d2;
-  const l2 = Math.hypot(bx, by, bz);
-  const s1 = l1 / Math.hypot(tx, ty, tz);
-  const s2 = l2 / Math.hypot(sx, sy, sz);
   let fx = 0;
   let fy = 0;
   let fz = 0;
-  if (l1 > 1e-6) {
-    fx += (ax / l1) * s1;
-    fy += (ay / l1) * s1;
-    fz += (az / l1) * s1;
-  }
-  if (l2 > 1e-6) {
-    fx += (bx / l2) * s2;
-    fy += (by / l2) * s2;
-    fz += (bz / l2) * s2;
+  /* 目标方向投到切平面：投影长度越短（方向越接近法线）权重越小 —— 毛丝不能顺着法线长 */
+  const add = (tx: number, ty: number, tz: number, w: number): number => {
+    if (w <= 1e-5) return 0;
+    const d = tx * nx + ty * ny + tz * nz;
+    const ax = tx - nx * d;
+    const ay = ty - ny * d;
+    const az = tz - nz * d;
+    const l = Math.hypot(ax, ay, az);
+    const s = l / Math.hypot(tx, ty, tz);
+    if (l > 1e-6) {
+      const k = (w * s) / l;
+      fx += ax * k;
+      fy += ay * k;
+      fz += az * k;
+    }
+    return s;
+  };
+  if (part === 1 || part === 2) {
+    /* 耳：朝耳尖（向上、略向外）；备用：朝下 */
+    add(0.1, Math.sign(bind[1]) * 0.4, 1, 1);
+    add(0, 0, -1, 1);
+  } else {
+    const wTail = tailWeight(bind, tailAxis(bind, TAIL_DIR));
+    const wLimb = (1 - wTail) * limbWeight(bind);
+    const wBody = 1 - wTail - wLimb;
+    /* 躯干 / 头：毛朝后（尾根方向），腹部略朝下；备用：朝下 */
+    add(-1, 0, -0.25, wBody);
+    add(0, 0, -1, wBody);
+    /* 四肢：毛朝下；备用：朝后 */
+    add(0, 0, -1, wLimb);
+    add(-1, 0, 0, wLimb);
+    /* 尾：严格沿尾轴流向尾尖；只有尾轴的投影退化（尾尖的极点）时才让「朝下」接手 */
+    const sTail = add(TAIL_DIR[0], TAIL_DIR[1], TAIL_DIR[2], wTail);
+    add(0, 0, -1, wTail * 0.6 * (1 - sTail));
   }
   let l = Math.hypot(fx, fy, fz);
   if (l < 0.3) {
-    /* 两个方向的投影互相抵消：直接用第二方向（它在这里的投影长度必然不小） */
-    if (l2 > 1e-6) {
-      fx = bx / l2;
-      fy = by / l2;
-      fz = bz / l2;
-    } else {
-      fx = ax / (l1 || 1);
-      fy = ay / (l1 || 1);
-      fz = az / (l1 || 1);
+    /* 两个方向的投影互相抵消：直接用「朝下」的投影（它在这里必然不小） */
+    const d = -nz;
+    fx = -nx * d;
+    fy = -ny * d;
+    fz = -1 - nz * d;
+    l = Math.hypot(fx, fy, fz);
+    if (l < 1e-6) {
+      fx = 1;
+      fy = 0;
+      fz = 0;
+      l = 1;
     }
-    l = 1;
   }
   out[o] = fx / l;
   out[o + 1] = fy / l;
   out[o + 2] = fz / l;
 }
 
-/** 毛长比例（1 = 标准）。吻端、鼻镜、眼睑、爪垫几乎无毛；耳短；面部越靠吻端越短。 */
+/**
+ * 尾尖的额外抬起角（弧度）：尾巴是一根锥体，越靠近尾尖的极点，尾轴与表面法线的夹角越大，
+ * 毛流在切平面上的投影就越短 —— 这时毛应该顺着尾轴立起来（= 沿法线），毛被因此一路收拢到尾尖，
+ * 尾尖是一撮收拢的毛，不是一颗炸开的圆球。尾干上（尾轴 ⟂ 法线）返回 0。
+ */
+export function furLiftBias(part: number, p: V3, n: V3): number {
+  if (part === 1 || part === 2 || p[0] > -19) return 0;
+  const w = tailWeight(p, tailAxis(p, TAIL_DIR));
+  if (w <= 0) return 0;
+  const d = TAIL_DIR[0] * n[0] + TAIL_DIR[1] * n[1] + TAIL_DIR[2] * n[2];
+  return w * Math.acos(Math.sqrt(Math.max(0, Math.min(1, 1 - d * d)))) * 0.9;
+}
+
+/** 毛长比例（1 = 标准）。吻端、鼻镜、眼睑、爪垫几乎无毛；耳短；头与面部短；四肢下段短；腹部略长；尾尖收短。 */
 export function furScale(part: number, p: V3): number {
   if (part === 3 || part === 4) return 0;
   if (part === 1) return 0.4;
@@ -146,7 +222,11 @@ export function furScale(part: number, p: V3): number {
   const x = p[0];
   const y = p[1];
   const z = p[2];
-  let s = 1 - 0.62 * smooth(1.2, 4.8, x - HEAD[0]);
+  let s = 1;
+  /* 头：整颗头比躯干短一截（0.5），越靠吻端越短（0.28）—— 脸部是 0.35–0.5 cm 的极短绒毛 */
+  const hx = x - HEAD[0];
+  s *= 1 - 0.5 * smooth(-4.5, 0.5, hx);
+  s *= 1 - 0.45 * smooth(1.2, 4.8, hx);
   /* 鼻镜与嘴线周围 */
   const nd = Math.hypot((x - NOSE.c[0]) / 1.5, y / 1.5, (z - NOSE.c[2]) / 1.25);
   s *= smooth(0.75, 1.7, nd);
@@ -155,10 +235,10 @@ export function furScale(part: number, p: V3): number {
   s *= smooth(0.8, 1.6, ed);
   /* 爪：短毛；四肢下段（腕 / 飞节以下）也比躯干短 */
   s *= 0.26 + 0.74 * smooth(0.8, 6.0, z);
-  if (z < 12.5 && x > -24) s *= 0.3 + 0.5 * smooth(5.0, 13.0, z);
+  s *= 1 - (1 - (0.24 + 0.5 * smooth(5.0, 13.0, z))) * limbWeight(p);
   /* 腹侧与胸前：软长毛（真猫的腹部与胸口毛明显比背部长、软） */
-  if (z > 9 && z < 20 && x > -16 && x < 12) s *= 1.12;
-  /* 尾：越靠尾尖越长 */
-  if (x < -22) s *= 1.0 + 0.3 * smooth(-22, -44, x);
+  s *= 1 + 0.15 * smooth(8, 12, z) * smooth(21, 17, z) * smooth(-17, -12, x) * smooth(13, 8, x);
+  /* 尾：中等长度，越靠尾尖越短 —— 尾尖的毛收短，尾巴才收成一根锥形，不是一颗圆球 */
+  if (x < -19) s *= 1 + 0.16 * smooth(-21, -34, x) - 0.42 * smooth(-41.5, -46.5, x);
   return s;
 }

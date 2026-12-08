@@ -4,7 +4,7 @@
  */
 import { BONE_INDEX, BOUNDS, J, SIZE, WHISKER_ROOT, eyeForward, mirror, type V3 } from "./anatomy";
 import { catField, computeSkin } from "./field";
-import { FUR, furFlow, furScale } from "./fur";
+import { FUR, furFlow, furLiftBias, furScale } from "./fur";
 import { surfaceNets } from "./mesher";
 
 /**
@@ -97,7 +97,9 @@ function buildStrands(
     const b = idx[i + 1];
     const c = idx[i + 2];
     if (part[a] > 2.5) continue;
-    if (furScale[a] < 0.2 || furScale[b] < 0.2 || furScale[c] < 0.2) continue;
+    /* 只跳过真正无毛的三角形（鼻镜 / 眼睑 / 爪垫，furScale = 0）：阈值放宽到 0.05 ——
+       头部的毛长比例本来就小（0.28–0.5），用 0.2 会把眼周与脸颊整片判成无毛 */
+    if (furScale[a] < 0.05 || furScale[b] < 0.05 || furScale[c] < 0.05) continue;
     const ax = pos[a * 3];
     const ay = pos[a * 3 + 1];
     const az = pos[a * 3 + 2];
@@ -109,7 +111,9 @@ function buildStrands(
     const e2z = pos[c * 3 + 2] - az;
     const area = 0.5 * Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
     if (area <= 0) continue;
-    total += area;
+    /* 按「要盖住的墨量」加权，不是按面积：短毛部位（脸 / 四肢 / 爪 / 耳）的毛只有 0.25–0.5 cm，
+       同样的面积要更多的毛根才盖得住皮肤（品红皮肤测试里腿和吻部整片露底） */
+    total += area / (0.3 + 0.7 * Math.min(1.6, (furScale[a] + furScale[b] + furScale[c]) / 3));
     cdf.push(total);
     tri.push(a, b, c);
   }
@@ -156,6 +160,10 @@ function buildStrands(
   const scaleS = new Float32Array(count);
   const skinIndex = new Uint16Array(count * 4);
   const skinWeight = new Float32Array(count * 4);
+  /* 每根毛的毛根 / 法线 / 毛流：循环里复用这三个数组，不逐根新建 */
+  const p: [number, number, number] = [0, 0, 0];
+  const nr: [number, number, number] = [0, 0, 0];
+  const fl: [number, number, number] = [0, 0, 0];
   for (let n = 0; n < count; n++) {
     const guard = n >= FUR.under;
     const ti = pick() * 3;
@@ -169,19 +177,24 @@ function buildStrands(
       w = 1 - w;
     }
     const w0 = 1 - u - w;
-    const mix3 = (arr: Float32Array | number[], k: number): [number, number, number] => [
-      arr[a * k] * w0 + arr[b * k] * u + arr[c * k] * w,
-      arr[a * k + 1] * w0 + arr[b * k + 1] * u + arr[c * k + 1] * w,
-      arr[a * k + 2] * w0 + arr[b * k + 2] * u + arr[c * k + 2] * w
-    ];
-    const p = mix3(pos, 3);
-    const nr = mix3(nor, 3);
+    /* 重心插值直接写进复用的数组里：40 万根毛每根再开 4 个小数组的话，构建时间会翻一倍 */
+    const a3 = a * 3;
+    const b3 = b * 3;
+    const c3 = c * 3;
+    p[0] = pos[a3] * w0 + pos[b3] * u + pos[c3] * w;
+    p[1] = pos[a3 + 1] * w0 + pos[b3 + 1] * u + pos[c3 + 1] * w;
+    p[2] = pos[a3 + 2] * w0 + pos[b3 + 2] * u + pos[c3 + 2] * w;
+    nr[0] = nor[a3] * w0 + nor[b3] * u + nor[c3] * w;
+    nr[1] = nor[a3 + 1] * w0 + nor[b3 + 1] * u + nor[c3 + 1] * w;
+    nr[2] = nor[a3 + 2] * w0 + nor[b3 + 2] * u + nor[c3 + 2] * w;
     const nl = Math.hypot(nr[0], nr[1], nr[2]) || 1;
     const nx = nr[0] / nl;
     const ny = nr[1] / nl;
     const nz = nr[2] / nl;
     /* 毛流：投回切平面并归一化，再在切平面内随机偏一点（毛流不是一根根平行线） */
-    const fl = mix3(flow, 3);
+    fl[0] = flow[a3] * w0 + flow[b3] * u + flow[c3] * w;
+    fl[1] = flow[a3 + 1] * w0 + flow[b3 + 1] * u + flow[c3 + 1] * w;
+    fl[2] = flow[a3 + 2] * w0 + flow[b3 + 2] * u + flow[c3 + 2] * w;
     const fd = fl[0] * nx + fl[1] * ny + fl[2] * nz;
     let fx = fl[0] - nx * fd;
     let fy = fl[1] - ny * fd;
@@ -212,7 +225,8 @@ function buildStrands(
     const L = (lr[0] + (lr[1] - lr[0]) * rnd()) * (0.3 + 0.7 * Math.min(1.6, fs)) * jit;
     scaleS[n] = fs;
     const ar = guard ? FUR.guardLift : FUR.lift;
-    const lift = ar[0] + (ar[1] - ar[0]) * rnd();
+    /* 尾尖：尾轴与法线的夹角越大，毛越要顺着尾轴立起来（furLiftBias）—— 毛流一路收拢到尾尖，尾尖不炸毛 */
+    const lift = ar[0] + (ar[1] - ar[0]) * rnd() + furLiftBias(0, p, nr);
     const W = (guard ? FUR.guardWidth : FUR.width) * (0.8 + 0.4 * rnd());
     const rid = rnd();
     const o = n * 3;
