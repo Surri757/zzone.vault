@@ -8,7 +8,7 @@
  *   轮廓逆光（把毛尖打透）；再加天光与环境遮蔽。毛的各向异性高光跟着毛流走（Kajiya-Kay）。
  * - 眼：虹膜纤维 + 竖瞳（随光）+ 跟着光走的角膜高光与环境反射；鼻镜：鼻孔 + 人中 + 湿高光。
  */
-import { HEAD, SUBS } from "./anatomy";
+import { HEAD, J, WHISKER_ROOT } from "./anatomy";
 import { FUR, NOSE } from "./fur";
 
 const g = (n: number): string => {
@@ -16,8 +16,8 @@ const g = (n: number): string => {
   return s.includes(".") || s.includes("e") ? s : s + ".0";
 };
 const v3 = (v: readonly number[]): string => `vec3(${g(v[0])}, ${g(v[1])}, ${g(v[2])})`;
-const EYE_C = SUBS[0].c;
-const EYE_R = SUBS[0].r;
+const EYE_C = J.eye;
+const EYE_R: readonly number[] = [1.28, 1.28, 1.0];
 
 /* —— 共用片段 —— */
 const NOISE_GLSL = [
@@ -59,19 +59,20 @@ const BLACKNESS_GLSL = [
   "     否则趴下时大腿一转到上面，那块白毛会从黑毛里翻出来 */",
   "  float dorsalZ = mix(15.5, 13.5, smoothstep(-9.0, -13.0, p.x));",
   "  float dorsal = smoothstep(dorsalZ, dorsalZ + 2.6, p.z) * step(-24.5, p.x) * step(p.x, 14.0);",
-  "  dorsal *= smoothstep(0.30, 0.52, n1 + 0.12 * sin(p.x * 0.22 + seed));",
-  "  /* 头顶与颊侧：黑；眉心一道白 blaze；吻部与下颌白 */",
-  "  float head = smoothstep(12.4, 14.0, p.x + (n2 - 0.5) * 1.2) * step(p.x, 25.6);",
-  "  float cap = smoothstep(26.3, 27.5, p.z + (n2 - 0.5) * 2.2) * head;",
-  `  vec3 cq = p - vec3(${g(HEAD[0] + 1.2)}, sign(p.y) * 2.5, ${g(HEAD[1] - 0.3)});`,
-  "  float cheek = 1.0 - smoothstep(0.85, 1.15, length(cq / vec3(3.4, 2.5, 3.0)) + (n2 - 0.5) * 0.5);",
+  "  dorsal *= smoothstep(0.14, 0.36, n1 + 0.12 * sin(p.x * 0.22 + seed));",
+  "  /* 头顶与颊侧：黑；眉心一道白 blaze；吻部与下颌白。",
+  "     颊斑的中心是 (HEAD.x + 1.0, ±2.6, HEAD.z - 1.0)：眼周与脸侧是黑的，吻部（|y| < 1.2）留白。 */",
+  `  float head = smoothstep(13.4, 14.8, p.x + (n2 - 0.5) * 1.2) * step(p.x, 26.4);`,
+  `  float cap = smoothstep(${g(HEAD[2] + 1.1)}, ${g(HEAD[2] + 2.3)}, p.z + (n2 - 0.5) * 2.2) * head;`,
+  `  vec3 cq = p - vec3(${g(HEAD[0] + 0.3)}, sign(p.y) * 2.9, ${g(HEAD[2] - 1.0)});`,
+  "  float cheek = 1.0 - smoothstep(0.86, 1.12, length(cq / vec3(3.4, 3.3, 3.1)) + (n2 - 0.5) * 0.45);",
   "  cheek *= head;",
   "  float blaze = smoothstep(0.55 + 0.5 * uSeed, 1.15 + 0.5 * uSeed, abs(p.y) + (n2 - 0.5) * 0.5);",
-  "  cap *= mix(1.0, blaze, smoothstep(18.2, 20.2, p.x));",
+  `  cap *= mix(1.0, blaze, smoothstep(${g(HEAD[0] - 0.6)}, ${g(HEAD[0] + 1.4)}, p.x));`,
   "  float face = max(cap, cheek);",
-  "  /* 尾：黑，尾尖可白；黑一直包到尾根里面（x < -21、高于 17），尾巴抬起来时尾根不会翻出一圈白 */",
-  "  float tailTip = mix(-40.0, -48.0, fract(uSeed * 7.31));",
-  "  float tail = max(step(p.x, -24.5) * step(tailTip, p.x), step(p.x, -21.0) * step(-24.5, p.x) * step(17.0, p.z));",
+  "  /* 尾：整条黑（尾尖留白在细尾巴上会读成一颗白色圆球）；",
+  "     黑一直包到尾根里面（x < -21、高于 17），尾巴抬起来时尾根不会翻出一圈白 */",
+  "  float tail = max(step(p.x, -24.5), step(p.x, -21.0) * step(-24.5, p.x) * step(17.0, p.z));",
   "  float b = max(max(dorsal, face), tail);",
   "  return b + (n2 - 0.5) * 0.14;",
   "}"
@@ -125,7 +126,7 @@ export const VS = [
   "  vec3 objectNormal = normal;",
   "  /* 胡须：绕胡须垫的竖轴前后扫（正 = 前倾），越靠梢摆得越多 */",
   "  if (part > 3.5) {",
-  "    vec3 root = vec3(24.1, sign(position.y) * 1.6, 25.2);",
+  `    vec3 root = vec3(${g(WHISKER_ROOT[0])}, sign(position.y) * ${g(WHISKER_ROOT[1])}, ${g(WHISKER_ROOT[2])});`,
   "    vec3 d = transformed - root;",
   "    float a = -uWhisker * 0.32 * uvw.x * sign(position.y);",
   "    float c = cos(a); float s = sin(a);",
@@ -184,7 +185,7 @@ export const FS = [
 
   "  /* —— 胡须 —— */",
   "  if (vPart > 3.5) {",
-  "    float a = (1.0 - abs(vUvw.y)) * (1.0 - vUvw.x * 0.85);",
+  "    float a = (1.0 - abs(vUvw.y)) * (1.0 - vUvw.x * 0.6);",
   "    gl_FragColor = vec4(uPaper * a * (0.6 + 0.4 * sh), a);",
   "    return;",
   "  }",
@@ -222,8 +223,8 @@ export const FS = [
   "    vec2 wq = (e - vec2(-sign(p.y) * 0.14, 0.30)) / vec2(0.20, 0.13);",
   "    float win = 1.0 - smoothstep(0.70, 1.05, length(wq));",
   "    col = mix(col, vec3(1.0), clamp(hl + win * 0.9, 0.0, 1.0) * (0.35 + 0.65 * iris));",
-  "    /* 眼睑：自上而下合上 */",
-  "    float lid = smoothstep(mix(0.72, -0.75, uBlink) - 0.05, mix(0.72, -0.75, uBlink) + 0.05, e.y);",
+  "    /* 眼睑：自上而下合上。睁开时上眼睑也压住虹膜上缘约 1/5（真猫的上眼睑总是盖住虹膜顶部，眼睛不会睁成圆球） */",
+  "    float lid = smoothstep(mix(0.42, -0.75, uBlink) - 0.05, mix(0.42, -0.75, uBlink) + 0.05, e.y);",
   "    col = mix(col, uInk * 1.6, lid);",
   "    gl_FragColor = vec4(col, 1.0);",
   "    return;",
@@ -269,7 +270,7 @@ export const FS = [
   "    col = mix(k, w, white);",
 
   "    /* 眼缘：眼眶一圈的深色眼线 */",
-  `    float eyeRim = 1.0 - smoothstep(1.0, 1.5, length((p - vec3(${g(EYE_C[0])}, sign(p.y) * ${g(EYE_C[1])}, ${g(EYE_C[2])})) / ${v3(EYE_R)}));`,
+  `    float eyeRim = 1.0 - smoothstep(0.82, 1.22, length((p - vec3(${g(EYE_C[0])}, sign(p.y) * ${g(EYE_C[1])}, ${g(EYE_C[2])})) / ${v3(EYE_R)}));`,
   "    col = mix(col, uInk * 1.2, eyeRim * 0.8);",
 
   "    /* 鼻镜：吻端的一小块（白猫粉鼻、黑猫黑鼻）+ 鼻孔 + 湿高光 */",
@@ -286,9 +287,10 @@ export const FS = [
   "    }",
   "    /* 人中（鼻下一道竖线）与嘴线 */",
   "    /* 人中（鼻下一道竖线）与嘴线：嘴线要短、要软，唇角处稍深 —— 画成一条贯穿的细线就成了「画上去的嘴」 */",
-  "    float phil = (1.0 - smoothstep(0.0, 0.10, abs(p.y))) * step(24.1, p.z) * step(p.z, 24.7) * step(25.2, p.x);",
-  "    float mouth = (1.0 - smoothstep(0.0, 0.14, abs(p.z - (24.35 - 0.32 * abs(p.y))))) * step(24.6, p.x) * (1.0 - smoothstep(0.9, 1.7, abs(p.y)));",
-  "    float lip = (1.0 - smoothstep(0.0, 0.22, abs(abs(p.y) - 1.05))) * step(24.4, p.x) * (1.0 - smoothstep(0.0, 0.3, abs(p.z - 24.0)));",
+  `    float nz = ${g(NOSE.c[2])}; float nx = ${g(NOSE.c[0])};`,
+  "    float phil = (1.0 - smoothstep(0.0, 0.10, abs(p.y))) * step(nz - 1.45, p.z) * step(p.z, nz - 0.55) * step(nx - 0.6, p.x);",
+  "    float mouth = (1.0 - smoothstep(0.0, 0.14, abs(p.z - (nz - 1.45 - 0.30 * abs(p.y))))) * step(nx - 1.1, p.x) * (1.0 - smoothstep(0.9, 1.6, abs(p.y)));",
+  "    float lip = (1.0 - smoothstep(0.0, 0.22, abs(abs(p.y) - 1.0))) * step(nx - 1.3, p.x) * (1.0 - smoothstep(0.0, 0.3, abs(p.z - (nz - 1.8))));",
   "    col = mix(col, uInk * 1.3, max(max(mouth * 0.55, phil * 0.6), lip * 0.45));",
   "    /* 趾缝：爪前面的几道浅缝 */",
   "    float toe = step(p.z, 1.6) * max(step(9.4, p.x), step(p.x, -17.6)) * (1.0 - smoothstep(0.0, 0.10, abs(fract(p.y * 1.25 + 0.5) - 0.5) - 0.015));",

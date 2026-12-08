@@ -34,7 +34,7 @@ export const FUR = {
 } as const;
 
 /** 鼻镜（绑定坐标）：吻端前上方的一小块。着色器里的鼻镜 / 鼻孔与毛长都用这一处 */
-export const NOSE = { c: [25.65, 0, 25.0] as V3, r: [0.7, 0.9, 0.6] as V3 };
+export const NOSE = { c: [25.4, 0, 24.95] as V3, r: [0.6, 0.85, 0.55] as V3 };
 
 const smooth = (a: number, b: number, v: number): number => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));

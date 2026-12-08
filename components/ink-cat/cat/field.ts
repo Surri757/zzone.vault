@@ -37,10 +37,19 @@ function coneDist(px: number, py: number, pz: number, a: V3, b: V3, r1: number, 
   return (Math.sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
 }
 
-function ellDist(px: number, py: number, pz: number, c: V3, r: V3): number {
-  const x = px - c[0];
-  const y = py - c[1];
-  const z = pz - c[2];
+function ellDist(px: number, py: number, pz: number, c: V3, r: V3, basis?: [V3, V3, V3]): number {
+  let x = px - c[0];
+  let y = py - c[1];
+  let z = pz - c[2];
+  /* 带旋转的椭球：先把偏移投到局部坐标轴上（basis 的三根轴是局部 x / y / z） */
+  if (basis) {
+    const lx = x * basis[0][0] + y * basis[0][1] + z * basis[0][2];
+    const ly = x * basis[1][0] + y * basis[1][1] + z * basis[1][2];
+    const lz = x * basis[2][0] + y * basis[2][1] + z * basis[2][2];
+    x = lx;
+    y = ly;
+    z = lz;
+  }
   const ax = x / r[0];
   const ay = y / r[1];
   const az = z / r[2];
@@ -54,7 +63,7 @@ function ellDist(px: number, py: number, pz: number, c: V3, r: V3): number {
 }
 
 function primDist(p: Prim, x: number, y: number, z: number): number {
-  return p.t === "cone" ? coneDist(x, y, z, p.a, p.b, p.ra, p.rb) : ellDist(x, y, z, p.c, p.r);
+  return p.t === "cone" ? coneDist(x, y, z, p.a, p.b, p.ra, p.rb) : ellDist(x, y, z, p.c, p.r, p.ax);
 }
 
 /* —— 加速网格：每个格子只放「可能影响到这里」的基元 —— */
@@ -123,7 +132,7 @@ export function catField(x: number, y: number, z: number): number {
   /* 减法基元（眼窝）：平滑地挖掉 */
   for (let n = 0; n < SUBS.length; n++) {
     const s = SUBS[n];
-    const d = -ellDist(x, y, z, s.c, s.r);
+    const d = -ellDist(x, y, z, s.c, s.r, s.ax);
     const h = Math.max(s.k - Math.abs(total - d), 0) / s.k;
     total = Math.max(total, d) + h * h * s.k * 0.25;
   }

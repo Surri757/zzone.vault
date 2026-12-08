@@ -2,7 +2,7 @@
  * 一次性构建猫的网格：身体（距离场 → Surface Nets）+ 耳（薄壳）+ 眼（球）+ 胡须（细条）。
  * 全部由代码生成，不读任何外部模型、贴图或预制动画。
  */
-import { BONE_INDEX, BOUNDS, J, SIZE, mirror, type V3 } from "./anatomy";
+import { BONE_INDEX, BOUNDS, J, SIZE, WHISKER_ROOT, eyeForward, mirror, type V3 } from "./anatomy";
 import { catField, computeSkin } from "./field";
 import { FUR, furFlow, furScale } from "./fur";
 import { surfaceNets } from "./mesher";
@@ -276,7 +276,7 @@ function addEar(b: Builder, side: 1 | -1): void {
   const at = (u: number, v: number, inner: boolean): V3 => {
     const hw = halfW(v);
     /* 耳窝：耳根深、耳尖浅的漏斗形（真猫的耳廓是锥形的，从侧面看得到耳背的宽度） */
-    const cup = -3.0 * Math.pow(Math.max(0, 1 - u * u), 0.62) * (1 - 0.6 * v) - 0.3 * v * v;
+    const cup = -2.3 * Math.pow(Math.max(0, 1 - u * u), 0.62) * (1 - 0.6 * v) - 0.3 * v * v;
     const t = thick(v);
     const y = cup + (inner ? t / 2 : -t / 2);
     return add(add(add(base, R, u * hw), U, v * H), F, y);
@@ -322,8 +322,8 @@ function addEar(b: Builder, side: 1 | -1): void {
 /** 眼球：一个小球；uv = 相对视轴的（水平, 垂直），着色器据此画虹膜与竖瞳。 */
 function addEye(b: Builder, side: 1 | -1): void {
   const c: V3 = side === 1 ? J.eye : mirror(J.eye);
-  /* 视轴向外偏约 35°：真猫的眼裂在头的前外侧，从侧面也看得见半个眼睛 */
-  const fwd = norm([0.82, 0.57 * side, 0.05]);
+  /* 视轴向外偏约 30°：真猫的眼裂在头的前外侧，从侧面也看得见半个眼睛 */
+  const fwd = eyeForward(side);
   const upv = norm([-0.06, 0, 1]);
   const right = norm(cross(upv, fwd));
   const up2 = norm(cross(fwd, right));
@@ -348,31 +348,35 @@ function addEye(b: Builder, side: 1 | -1): void {
   for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) b.quad(rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]);
 }
 
-/** 胡须：每侧 4 根，从胡须垫向外前方散开；uv =（沿长度 0..1, 横向 -1..1）。 */
+/** 胡须：每侧 8 根，分四排从胡须垫向外前方散开；uv =（沿长度 0..1, 横向 -1..1）。 */
 function addWhiskers(b: Builder, side: 1 | -1): void {
   const head = BONE_INDEX.head;
-  const root: V3 = [24.1, 1.6 * side, 25.2];
-  const specs: [number, number, number][] = [
-    /* [方位角（相对正前，弧度）, 仰角, 长度]：每侧 6 根，长短与角度各不相同 */
-    [0.5, 0.16, 6.8],
-    [0.78, 0.06, 7.4],
-    [1.02, -0.04, 7.0],
-    [1.25, -0.12, 6.0],
-    [0.28, 0.26, 5.2],
-    [0.64, -0.16, 5.6]
+  const root: V3 = [WHISKER_ROOT[0], WHISKER_ROOT[1] * side, WHISKER_ROOT[2]];
+  const specs: [number, number, number, number, number][] = [
+    /* [方位角（相对正前，弧度）, 仰角, 长度, 根部前后偏移, 根部上下偏移] */
+    [0.62, 0.2, 6.4, 0.35, 0.42],
+    [0.8, 0.12, 7.6, 0.0, 0.36],
+    [0.98, 0.04, 7.9, -0.3, 0.3],
+    [1.16, -0.04, 7.0, -0.55, 0.22],
+    [0.72, 0.02, 7.2, 0.25, 0.0],
+    [0.9, -0.08, 7.4, -0.1, -0.06],
+    [1.08, -0.16, 6.4, -0.4, -0.12],
+    [0.5, -0.2, 5.2, 0.3, -0.3]
   ];
-  for (const [az, el, len] of specs) {
+  for (const [az, el, len, dz, dy] of specs) {
     const dir = norm([Math.cos(az) * Math.cos(el), Math.sin(az) * side * Math.cos(el), Math.sin(el)]);
-    /* 细条：沿长度 6 段，宽度从 0.09 收到 0.02 */
-    const SEG = 6;
+    /* 细条：沿长度 8 段，根粗梢细（真猫胡须根部明显更粗） */
+    const SEG = 8;
     const upv = norm([-dir[1] * side, dir[0] * side, 0.35]);
     const side2 = norm(cross(dir, upv));
+    const r0 = add(root, [1, 0, 0], dz);
+    const r1 = add(r0, [0, 0, 1], dy);
     const prev: number[] = [];
     for (let s = 0; s <= SEG; s++) {
       const t = s / SEG;
       /* 微微下垂的弧（越靠梢越弯） */
-      const p = add(add(root, dir, t * len), [0, 0, -1], 0.9 * t * t);
-      const hw = 0.055 * (1 - t) + 0.008;
+      const p = add(add(r1, dir, t * len), [0, 0, -1], 1.1 * t * t);
+      const hw = 0.062 * (1 - t) + 0.026;
       prev.push(b.vert(add(p, side2, -hw), upv, 4, t, -1, head));
       prev.push(b.vert(add(p, side2, hw), upv, 4, t, 1, head));
     }
