@@ -809,13 +809,35 @@ export default function InkCover() {
         cover!.style.setProperty("--ic-handoff-y", (boxTop + 24 * scale).toFixed(1) + "px");
         cover!.style.setProperty("--ic-handoff-x", (boxLeft + 64 * scale).toFixed(1) + "px");
       }
+      const from = window.location.pathname;
+      const push = () => {
+        let pushed = false;
+        try {
+          router.push("/modules");
+          pushed = true;
+        } catch {
+          /* 客户端路由本身抛错：交给下面的整页跳转 */
+        }
+        /* 兜底：客户端路由没接住（chunk 404、RSC 请求失败、被缓存恢复打断）就整页跳转，
+           绝不让一次失败的点击把 Enter 永久锁死 */
+        timers.push(
+          window.setTimeout(
+            () => {
+              if (window.location.pathname !== from) return;
+              navigatingRef.current = false;
+              window.location.assign("/modules");
+            },
+            pushed ? 1500 : 0
+          )
+        );
+      };
       if (reduce) {
-        timers.push(window.setTimeout(() => router.push("/modules"), 460));
+        timers.push(window.setTimeout(push, 460));
         return;
       }
       router.prefetch("/modules");
       timers.push(window.setTimeout(() => cover!.classList.add("is-leaving"), 1460));
-      timers.push(window.setTimeout(() => router.push("/modules"), 1780));
+      timers.push(window.setTimeout(push, 1780));
     }
 
     function handleReplay() {
@@ -827,6 +849,15 @@ export default function InkCover() {
         play(CFG.fallback as Schedule);
       }
     }
+
+    /* 从往返缓存（bfcache）恢复回来的页面会带着上一次点击留下的锁：不解除的话 Enter 再也点不动 */
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      navigatingRef.current = false;
+      root.classList.remove("ink-handoff");
+      cover!.classList.remove("is-exiting", "is-leaving");
+    };
+    window.addEventListener("pageshow", onPageShow);
 
     engineRef.current = { replay: handleReplay, enter: handleEnter, catToggle: handleCatToggle };
 
@@ -1560,6 +1591,7 @@ export default function InkCover() {
       if (mq && mq.removeEventListener) mq.removeEventListener("change", onMq);
       catHide();
       window.removeEventListener("resize", onCatResize);
+      window.removeEventListener("pageshow", onPageShow);
       window.clearTimeout(catResizeT);
       if (cat) {
         cat.dispose();
