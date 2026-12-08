@@ -154,8 +154,8 @@ export function furScale(part: number, p: V3): number {
   const ed = Math.hypot((x - J.eye[0]) / 1.6, (Math.abs(y) - J.eye[1]) / 1.6, (z - J.eye[2]) / 1.5);
   s *= smooth(0.8, 1.6, ed);
   /* 爪：短毛；四肢下段（腕 / 飞节以下）也比躯干短 */
-  s *= 0.45 + 0.55 * smooth(0.8, 6.0, z);
-  if (z < 12.5 && x > -24) s *= 0.45 + 0.55 * smooth(6.0, 13.0, z);
+  s *= 0.26 + 0.74 * smooth(0.8, 6.0, z);
+  if (z < 12.5 && x > -24) s *= 0.36 + 0.64 * smooth(5.0, 13.0, z);
   /* 腹侧与胸前：软长毛（真猫的腹部与胸口毛明显比背部长、软） */
   if (z > 9 && z < 20 && x > -16 && x < 12) s *= 1.32;
   /* 尾：越靠尾尖越长 */
