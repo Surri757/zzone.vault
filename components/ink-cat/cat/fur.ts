@@ -218,7 +218,8 @@ export function furLiftBias(part: number, p: V3, n: V3): number {
 export function furScale(part: number, p: V3): number {
   if (part === 3 || part === 4) return 0;
   if (part === 1) return 0.4;
-  if (part === 2) return 0.3;
+  /* 耳窝：低于 0.05 的秃毛阈值，让粉灰内耳皮肤露出来（原来 0.3 时整片被浅色短毛盖住，读成白耳） */
+  if (part === 2) return 0.04;
   const x = p[0];
   const y = p[1];
   const z = p[2];

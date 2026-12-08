@@ -53,7 +53,7 @@ export class TailChain {
     this.pos[2] = z;
     for (let i = 0; i < n; i++) {
       const k = i / (n - 1);
-      const w = lerp(15, 5.5, k) * (1.25 - 0.5 * d.slack);
+      const w = lerp(15, 10, k) * (1.25 - 0.5 * d.slack);
       const sway = noise1(this.t * 0.33 + i * 0.19, this.seed + 11) * 0.07 * (0.25 + k) * (0.4 + d.slack);
       const twitch = Math.max(0, noise1(this.t * 2.1, this.seed + 23) - 0.35) * 0.3 * k * k * d.slack;
       const ty = i === 0 ? d.yaw + d.balance + sway : this.yaw[i - 1].x + d.curlYaw + sway + twitch + d.lash * k;
