@@ -243,8 +243,10 @@ export const FS = [
   "  float furN = vnoise(vQ) * 0.5 + vnoise(vQ * 2.13 + 3.7) * 0.3 + vnoise(vQ * 3.7 + 9.1) * 0.2;",
   "  float white = 1.0;",
   "  if (vPart < 1.5) {",
+  "    /* 皮肤的黑白判定要跟毛丝走：毛丝的毛色是 blackness + 每根随机抖动（±0.45），",
+  "       皮肤这里再加一层空间噪声就会和毛丝错开 —— 皮肤判白而毛丝偏黑，交界处读成一块平灰斑 */",
   "    float bnd = vnoise(p * 2.4 + 3.3) - 0.5;",
-  "    white = 1.0 - smoothstep(0.36, 0.64, blackness(p) + bnd * 0.30);",
+  "    white = 1.0 - smoothstep(0.36, 0.64, blackness(p) + bnd * 0.10);",
   "    if (vPart > 0.5) white = 1.0 - smoothstep(0.47, 0.53, blackness(vec3(18.6, p.y, 27.9)));",
   "  }",
 
