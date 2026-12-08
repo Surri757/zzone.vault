@@ -30,6 +30,13 @@ export interface CatStrands {
   /** 每根毛：所属毛簇的随机量（0..1）—— 同一簇的毛共用一个值，簇与簇之间因此有明暗与反光的差别 */
   cid: Float32Array;
   /**
+   * 每根毛：（毛缕 0..1, 白袜上界的采样高度偏移 cm）。
+   * 毛缕 = 沿毛流拉长的噪声：同一缕的毛同亮同暗、长短一致，相邻的缕明暗交替（毛被读成「一缕一缕」）；
+   * 偏移 = 这根毛采样 blackness() 时在高度上挪多少 —— 四条腿的白袜上界因此各不相同、走向不规则。
+   * 两个量都在 CPU 上按毛根算一次（放进顶点着色器要多算十几次噪声）。
+   */
+  extra: Float32Array;
+  /**
    * 每根毛：到簇心的偏移（绑定坐标，切平面内）+ 这簇的收拢强度（0 = 不收拢）。
    * 偏移是**绑定坐标里的向量**，在顶点着色器里加到毛根上之后才做蒙皮 —— 簇心因此跟毛根走同一套骨骼权重，动画时毛簇不会散。
    */
@@ -65,6 +72,11 @@ function noise3(x: number, y: number, z: number): number {
   const x11 = l(h(ix, iy + 1, iz + 1), h(ix + 1, iy + 1, iz + 1), ux);
   return l(l(x00, x10, uy), l(x01, x11, uy), uz);
 }
+
+const smooth = (a: number, b: number, v: number): number => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -158,6 +170,9 @@ function buildStrands(
   const params = new Float32Array(count * 4);
   const aoS = new Float32Array(count);
   const scaleS = new Float32Array(count);
+  const extra = new Float32Array(count * 2);
+  /* 白袜上界的采样高度偏移（cm，正 = 上界下移）：左前 / 右前 / 左后 / 右后 四条腿各不相同 */
+  const SOCK = [1.4, -0.9, -1.5, 0.6];
   const skinIndex = new Uint16Array(count * 4);
   const skinWeight = new Float32Array(count * 4);
   /* 每根毛的毛根 / 法线 / 毛流：循环里复用这三个数组，不逐根新建 */
@@ -206,6 +221,25 @@ function buildStrands(
     const sx = fy * nz - fz * ny;
     const sy = fz * nx - fx * nz;
     const sz = fx * ny - fy * nx;
+    /* 毛缕：沿毛流拉长的噪声。坐标系用**未加扰动**的毛流（fx/fy/fz）与它的法向叉积（sx/sy/sz），
+       相邻的毛才落在同一缕里；沿毛流 0.35/cm、垂直毛流 2.6/cm —— 约 3 cm 长、0.4 cm 宽的一缕 */
+    const la = p[0] * fx + p[1] * fy + p[2] * fz;
+    const lc = p[0] * sx + p[1] * sy + p[2] * sz;
+    const ln = p[0] * nx + p[1] * ny + p[2] * nz;
+    const lock =
+      0.62 * noise3(la * FUR.lockAlong, lc * FUR.lockAcross + 7.3, ln * 0.4 + 2.1) +
+      0.38 * noise3(la * FUR.lockAlong * 2.4 + 5.5, lc * FUR.lockAcross * 2.1 + 3.1, ln * 0.9 + 5.5);
+    /* 白袜上界：腿上的毛在采样 blackness() 时把高度挪一挪 —— 每条腿一个偏移（各不相同），
+       再叠一道「前高后低」的斜边和一层参差噪声；腿以外的部位偏移为 0 */
+    const legFront = p[0] > -3;
+    const legM = legFront
+      ? smooth(0.6, 2.2, p[0]) * (1 - smooth(9.8, 11.6, p[0]))
+      : (1 - smooth(-8.0, -6.2, p[0])) * (1 - smooth(-23.0, -24.5, p[0]));
+    const sockOff =
+      legM *
+      (SOCK[(legFront ? 0 : 2) + (p[1] > 0 ? 0 : 1)] +
+        (p[0] - (legFront ? 6.0 : -15.5)) * 0.3 +
+        (noise3(p[0] * 1.25 + 3.3, p[1] * 1.25 + 8.1, p[2] * 0.4 + 1.7) - 0.5) * 2.4);
     /* 毛流扰动：低频（相邻区域差 10–25°，肩 / 臀 / 腿后侧的走向变化）+ 中频（把单根毛的偏角放大）+ 每根毛自己的随机偏角。
        三者都是在切平面内绕法线转同一个角度，所以不会把毛流推出切平面，也不会造出新的奇点 */
     const aLow = (noise3(p[0] * FUR.flowLowFreq, p[1] * FUR.flowLowFreq, p[2] * FUR.flowLowFreq) - 0.5) * 2 * FUR.flowLow;
@@ -245,6 +279,8 @@ function buildStrands(
     params[q + 2] = lift;
     params[q + 3] = rid;
     aoS[n] = aoV;
+    extra[n * 2] = lock;
+    extra[n * 2 + 1] = sockOff;
     /* 蒙皮：跟毛根所在三角形里重心最大的那个顶点走（毛很短，差异可忽略） */
     const dv = w0 >= u && w0 >= w ? a : u >= w ? b : c;
     for (let k = 0; k < 4; k++) {
@@ -352,9 +388,11 @@ function buildStrands(
     cid[n] = cr;
     const short = Math.min(1, scaleS[n] / 0.8);
     const g = n >= FUR.under ? 0.5 : 1;
-    clump[q + 3] = FUR.clumpPull * (0.6 + 0.8 * cr) * short * g;
+    /* 尾巴：又细又圆，0.55 cm 的毛簇在尾干上只剩几簇围一圈，收拢的毛梢读成一片片鱼鳞 —— 尾上的收拢减到三成 */
+    const tailK = 1 - 0.7 * smooth(-19.0, -23.0, x);
+    clump[q + 3] = FUR.clumpPull * (0.6 + 0.8 * cr) * short * g * tailK;
   }
-  return { template, indices, root, normal, flow: flowA, params, ao: aoS, clump, cid, skinIndex, skinWeight, seg: SEG, count };
+  return { template, indices, root, normal, flow: flowA, params, ao: aoS, clump, cid, extra, skinIndex, skinWeight, seg: SEG, count };
 }
 
 export interface CatMesh {
@@ -506,46 +544,53 @@ function addEye(b: Builder, side: 1 | -1): void {
   for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) b.quad(rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]);
 }
 
-/** 胡须：每侧 12 根，分四排从胡须垫向外前方散开；uv =（沿长度 0..1, 横向 -1..1）。 */
+/** 胡须：每侧 8 根，三排从胡须垫长出；uv =（沿长度 0..1, 横向 -1..1）。 */
 function addWhiskers(b: Builder, side: 1 | -1): void {
   const head = BONE_INDEX.head;
   const root: V3 = [WHISKER_ROOT[0], WHISKER_ROOT[1] * side, WHISKER_ROOT[2]];
-  const specs: [number, number, number, number, number][] = [
-    /* [方位角（相对正前，弧度）, 仰角, 长度, 根部前后偏移, 根部上下偏移]
-       长度分四档（3.2 / 4.2 / 5.0 / 5.8 cm），四排从胡须垫上缘排到下缘 */
-    [0.55, 0.24, 4.2, 0.35, 0.46],
-    [0.72, 0.16, 5.0, 0.1, 0.42],
-    [0.9, 0.08, 5.8, -0.2, 0.36],
-    [1.08, 0.0, 5.0, -0.5, 0.3],
-    [0.62, 0.06, 4.2, 0.3, 0.12],
-    [0.8, -0.02, 5.4, 0.05, 0.06],
-    [0.98, -0.1, 5.0, -0.25, 0.0],
-    [1.14, -0.18, 3.6, -0.5, -0.06],
-    [0.58, -0.1, 3.2, 0.3, -0.24],
-    [0.78, -0.18, 3.8, 0.05, -0.3],
-    [0.96, -0.26, 3.2, -0.2, -0.36],
-    [0.44, 0.1, 3.2, 0.42, 0.2]
+  const specs: [number, number, number, number, number, number, number][] = [
+    /* [方位角（相对正前，弧度）, 仰角, 长度, 根部前后偏移, 根部上下偏移, 向后弯的量, 向下垂的量]
+       评审：「等粗的白色粗线束，呈放射状且不随头部弧度弯曲」「稀疏、极细、等长、纯白，没有从毛囊长出的锥形粗细变化」。
+       所以：根数 12 → 8；长度拉开档次（3.2–6.0 cm）；每一根都沿头部弧度向后弯、向下垂（不是放射状直线）；
+       根部粗、梢部极细。 */
+    [0.62, 0.26, 4.6, 0.3, 0.4, 0.55, 0.3],
+    [0.86, 0.14, 6.0, 0.02, 0.34, 0.6, 0.34],
+    [1.06, 0.04, 5.2, -0.28, 0.26, 0.55, 0.3],
+    [0.7, 0.04, 4.0, 0.24, 0.1, 0.5, 0.3],
+    [0.92, -0.06, 5.6, -0.04, 0.04, 0.6, 0.34],
+    [1.1, -0.14, 4.2, -0.32, -0.04, 0.55, 0.3],
+    [0.76, -0.16, 3.2, 0.18, -0.22, 0.5, 0.26],
+    [0.98, -0.24, 3.8, -0.12, -0.3, 0.55, 0.28]
   ];
-  for (const [az, el, len, dz, dy] of specs) {
-    const dir = norm([Math.cos(az) * Math.cos(el), Math.sin(az) * side * Math.cos(el), Math.sin(el)]);
-    /* 细条：沿长度 10 段 */
-    const SEG = 10;
-    const upv = norm([-dir[1] * side, dir[0] * side, 0.35]);
-    const side2 = norm(cross(dir, upv));
+  for (const [az, el, len, dz, dy, bend, droop] of specs) {
+    /* 细条：沿长度 12 段（弧线要够圆） */
+    const SEG = 12;
     const r0 = add(root, [1, 0, 0], dz);
     const r1 = add(r0, [0, 0, 1], dy);
     const prev: number[] = [];
+    let px = r1[0];
+    let py = r1[1];
+    let pz = r1[2];
     for (let s = 0; s <= SEG; s++) {
       const t = s / SEG;
-      /* 向下弯垂的弧：越靠梢越弯（真猫的胡须是弧线，不是铁丝） */
-      const p = add(add(r1, dir, t * len), [0, 0, -1], 2.7 * t * t);
-      /* 根粗梢细：根部半径 0.058 cm、梢部 0.016 cm（盲测尺度下根部约 1 px；梢部再靠 alpha 渐隐） */
-      const rad = 0.05 - 0.035 * Math.pow(t, 0.75);
+      /* 方向沿毛长转：方位角向后转（贴着头部弧度绕过去）、仰角向下垂 —— 中心线是积分出来的弧，
+         不是「直线 + 一点下垂」 */
+      const azT = az + bend * t * t;
+      const elT = el - droop * t * t;
+      const dir = norm([Math.cos(azT) * Math.cos(elT), Math.sin(azT) * side * Math.cos(elT), Math.sin(elT)]);
+      const side2 = norm(cross(dir, [0, 0, 1]));
+      const upv = norm(cross(side2, dir));
+      /* 根粗梢细：根部半径 0.075 cm、梢部 0.02 cm（盲测尺度下根部约 1.4 px；梢部再靠 alpha 渐隐） */
+      const rad = 0.02 + 0.055 * Math.pow(1 - t, 0.7);
       /* 四棱柱而不是扁条：扁条从侧面看会变成一条零宽的线，评审读成「带黑色端点的虚线」 */
-      prev.push(b.vert(add(p, side2, -rad), [-side2[0], -side2[1], -side2[2]], 4, t, 0, head));
-      prev.push(b.vert(add(p, upv, rad), upv, 4, t, 0, head));
-      prev.push(b.vert(add(p, side2, rad), side2, 4, t, 0, head));
-      prev.push(b.vert(add(p, upv, -rad), [-upv[0], -upv[1], -upv[2]], 4, t, 0, head));
+      prev.push(b.vert([px - side2[0] * rad, py - side2[1] * rad, pz - side2[2] * rad], [-side2[0], -side2[1], -side2[2]], 4, t, 0, head));
+      prev.push(b.vert([px + upv[0] * rad, py + upv[1] * rad, pz + upv[2] * rad], upv, 4, t, 0, head));
+      prev.push(b.vert([px + side2[0] * rad, py + side2[1] * rad, pz + side2[2] * rad], side2, 4, t, 0, head));
+      prev.push(b.vert([px - upv[0] * rad, py - upv[1] * rad, pz - upv[2] * rad], [-upv[0], -upv[1], -upv[2]], 4, t, 0, head));
+      const step = len / SEG;
+      px += dir[0] * step;
+      py += dir[1] * step;
+      pz += dir[2] * step;
     }
     for (let s = 0; s < SEG; s++) {
       const a = prev[s * 4];

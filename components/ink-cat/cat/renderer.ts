@@ -94,6 +94,7 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
   sgeo.setAttribute("ao", new THREE.InstancedBufferAttribute(st.ao, 1));
   sgeo.setAttribute("clump", new THREE.InstancedBufferAttribute(st.clump, 4));
   sgeo.setAttribute("cid", new THREE.InstancedBufferAttribute(st.cid, 1));
+  sgeo.setAttribute("extra", new THREE.InstancedBufferAttribute(st.extra, 2));
   sgeo.setAttribute("skinIndex", new THREE.InstancedBufferAttribute(st.skinIndex, 4));
   sgeo.setAttribute("skinWeight", new THREE.InstancedBufferAttribute(st.skinWeight, 4));
   sgeo.instanceCount = st.count;
@@ -112,13 +113,30 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
 
   /* —— 阴影深度图 —— */
   const shadowRT = new THREE.WebGLRenderTarget(SHADOW_RES, SHADOW_RES, { depthBuffer: true, stencilBuffer: false, generateMipmaps: false });
+  /* 硬件比较采样：LINEAR + compareFunction → 每个抽头是 2×2 纹素的双线性比较（阴影边缘没有纹素台阶） */
   const depthTex = new THREE.DepthTexture(SHADOW_RES, SHADOW_RES);
-  depthTex.minFilter = THREE.NearestFilter;
-  depthTex.magFilter = THREE.NearestFilter;
+  depthTex.minFilter = THREE.LinearFilter;
+  depthTex.magFilter = THREE.LinearFilter;
+  depthTex.compareFunction = THREE.LessEqualCompare;
   shadowRT.depthTexture = depthTex;
   const shadowCam = new THREE.OrthographicCamera(-60, 60, 60, -60, 1, 900);
   const shadowMat = new THREE.ShaderMaterial({ vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, side: THREE.DoubleSide, colorWrite: false });
-  const caster = new THREE.SkinnedMesh(geo, shadowMat);
+  /* 阴影投射体：皮肤层去掉胡须（part 4）—— 胡须的落影是一把细线，柔光下本该被虚掉，
+     留在深度图里反而会在头部落影的边缘露出一排「梳齿」 */
+  const casterIdx: number[] = [];
+  for (let i = 0; i < data.indices.length; i += 3) {
+    const a = data.indices[i];
+    const b = data.indices[i + 1];
+    const c = data.indices[i + 2];
+    if (data.part[a] < 3.5 && data.part[b] < 3.5 && data.part[c] < 3.5) casterIdx.push(a, b, c);
+  }
+  const casterGeo = new THREE.BufferGeometry();
+  casterGeo.setAttribute("position", geo.getAttribute("position"));
+  casterGeo.setAttribute("normal", geo.getAttribute("normal"));
+  casterGeo.setAttribute("skinIndex", geo.getAttribute("skinIndex"));
+  casterGeo.setAttribute("skinWeight", geo.getAttribute("skinWeight"));
+  casterGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(casterIdx), 1));
+  const caster = new THREE.SkinnedMesh(casterGeo, shadowMat);
   caster.bind(skeleton, identity);
   caster.frustumCulled = false;
   caster.matrixAutoUpdate = false;
@@ -153,7 +171,8 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
     uShadowMatrix: { value: new THREE.Matrix4() },
     uShadowTexel: { value: new THREE.Vector2(1 / SHADOW_RES, 1 / SHADOW_RES) },
     uShadowBias: { value: 0.0006 },
-    uShadowSoft: { value: 3.0 },
+    /* 半影半径（每个轴的 UV 单位；阴影相机的视锥收紧后两个轴的纹素大小不同） */
+    uShadowSoft: { value: new THREE.Vector2(0.005, 0.005) },
     uShadowK: { value: 0.85 }
   };
   const skinMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: FS, side: THREE.DoubleSide, transparent: false, depthTest: true, depthWrite: true });
@@ -202,8 +221,8 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
       uOpaque: { value: 0 },
       uSoftK: { value: 3.0 },
       uPaws: { value: [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()] },
-      uBodyC: { value: new THREE.Vector2() },
-      uBodyR: { value: new THREE.Vector2(20, 7) },
+      uPawH: { value: [0, 0, 0, 0] },
+      uChain: { value: [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()] },
       uBodyDir: { value: new THREE.Vector2(1, 0) },
       uContactK: { value: 0.45 },
       uRes: { value: new THREE.Vector2(1, 1) }
@@ -300,7 +319,8 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
       const facing = Math.max(0, M[ho] * vLight.x + M[ho + 1] * vLight.y + M[ho + 2] * vLight.z);
       U.uPupil.value = 0.2 + 0.45 * (1 - facing) + 0.04 * Math.sin(frame.time * 1.7);
 
-      /* 阴影相机：包住整只猫（关节的包围球） */
+      /* 阴影相机：按**光源空间**里关节的包围盒收紧（原来包住整只猫的球，一半纹素浪费在猫外面）——
+         同样的深度图分辨率下，腿和爪的落影边缘更细；半影半径按世界长度给，不随视锥大小变 */
       const J3 = solved.joints;
       let mx = 0;
       let my = 0;
@@ -313,21 +333,47 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
       mx /= BONE_COUNT;
       my /= BONE_COUNT;
       mz /= BONE_COUNT;
-      let R = 0;
-      for (let i = 0; i < BONE_COUNT; i++) R = Math.max(R, Math.hypot(J3[i * 3] - mx, J3[i * 3 + 1] - my, J3[i * 3 + 2] - mz));
-      R += 10;
-      shadowCam.left = -R;
-      shadowCam.right = R;
-      shadowCam.top = R;
-      shadowCam.bottom = -R;
+      /* 光源空间的基：zc = 指向光源；xc / yc = 阴影相机的右 / 上（与 lookAt(up = (0,0,1)) 一致） */
+      const zx = vLight.x;
+      const zy = vLight.y;
+      const zz = vLight.z;
+      let xx = -zy;
+      let xy = zx;
+      const xz = 0;
+      const xl = Math.hypot(xx, xy) || 1;
+      xx /= xl;
+      xy /= xl;
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+      let mnx = Infinity;
+      let mxx = -Infinity;
+      let mny = Infinity;
+      let mxy = -Infinity;
+      for (let i = 0; i < BONE_COUNT; i++) {
+        const dx = J3[i * 3] - mx;
+        const dy = J3[i * 3 + 1] - my;
+        const dz = J3[i * 3 + 2] - mz;
+        const lx = dx * xx + dy * xy + dz * xz;
+        const ly = dx * yx + dy * yy + dz * yz;
+        if (lx < mnx) mnx = lx;
+        if (lx > mxx) mxx = lx;
+        if (ly < mny) mny = ly;
+        if (ly > mxy) mxy = ly;
+      }
+      const R = Math.max(mxx - mnx, mxy - mny) / 2 + 8;
+      shadowCam.left = mnx - 8;
+      shadowCam.right = mxx + 8;
+      shadowCam.bottom = mny - 8;
+      shadowCam.top = mxy + 8;
       shadowCam.position.set(mx + vLight.x * 400, my + vLight.y * 400, mz + vLight.z * 400);
       shadowCam.up.set(0, 0, 1);
       shadowCam.lookAt(mx, my, mz);
       shadowCam.updateProjectionMatrix();
       shadowCam.updateMatrixWorld(true);
       U.uShadowMatrix.value.multiplyMatrices(shadowCam.projectionMatrix, shadowCam.matrixWorldInverse);
-      U.uShadowBias.value = 0.5 / (shadowCam.far - shadowCam.near);
-      U.uShadowSoft.value = Math.max(2.5, Math.min(6, 0.46 / ((2 * R) / SHADOW_RES)));
+      U.uShadowBias.value = 0.35 / (shadowCam.far - shadowCam.near);
+      U.uShadowSoft.value.set(0.45 / Math.max(20, mxx - mnx + 16), 0.45 / Math.max(20, mxy - mny + 16));
 
       const g = frame.ground;
       groundMesh.visible = !!g;
@@ -335,20 +381,28 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
         groundMat.uniforms.uGround.value.set(g.color[0], g.color[1], g.color[2]);
         groundMat.uniforms.uShadowK.value = g.shadowK;
         groundMat.uniforms.uOpaque.value = g.opaque ? 1 : 0;
-        groundMat.uniforms.uSoftK.value = g.opaque ? 3.6 : 2.4;
+        groundMat.uniforms.uSoftK.value = g.opaque ? 2.2 : 1.8;
         groundMesh.position.set(mx, my, 0);
         /* 影棚地面要铺满画布；封面的纸面阴影只需要盖住猫的落影那一块 */
-        groundMesh.scale.set(g.opaque ? 600 : R + 25, g.opaque ? 600 : R + 25, 1);
-        /* 接触阴影的位置：身体（颈根 ↔ 髋）的地面投影与四只爪 */
+        /* 封面的纸面阴影要盖住落影最远的那一端（光斜时落影会被推到身体投影之外 40 cm 以上） */
+        groundMesh.scale.set(g.opaque ? 600 : R + 45, g.opaque ? 600 : R + 45, 1);
+        /* 接触阴影的位置：身体（颈根 ↔ 髋 ↔ 头）的地面投影折线与四只爪 */
         const nb = BONE_INDEX.spine0 * 3;
         const hp = BONE_INDEX.spine5 * 3;
         const ax = J3[nb] - J3[hp];
         const ay = J3[nb + 1] - J3[hp + 1];
         const al = Math.hypot(ax, ay) || 1;
         groundMat.uniforms.uBodyDir.value.set(ax / al, ay / al);
-        groundMat.uniforms.uBodyC.value.set((J3[nb] + J3[hp]) / 2, (J3[nb + 1] + J3[hp + 1]) / 2);
-        groundMat.uniforms.uBodyR.value.set(al / 2 + 6, 7);
-        for (let i = 0; i < 4; i++) groundMat.uniforms.uPaws.value[i].set(solved.paws[i * 3], solved.paws[i * 3 + 1]);
+        for (let i = 0; i < 6; i++) {
+          const o = BONE_INDEX["spine" + i] * 3;
+          groundMat.uniforms.uChain.value[i].set(J3[o], J3[o + 1]);
+        }
+        groundMat.uniforms.uChain.value[6].set(J3[headIdx * 3], J3[headIdx * 3 + 1]);
+        for (let i = 0; i < 4; i++) {
+          groundMat.uniforms.uPaws.value[i].set(solved.paws[i * 3], solved.paws[i * 3 + 1]);
+          /* 爪心离地 1.1 cm；抬起来的爪（摆动相）接触阴影要更淡更散 */
+          groundMat.uniforms.uPawH.value[i] = Math.max(0, solved.paws[i * 3 + 2] - 1.1);
+        }
         groundMat.uniforms.uContactK.value = g.opaque ? 0.58 : 0.45;
         groundMat.uniforms.uRes.value.set(w, h);
       }
@@ -367,6 +421,7 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
       if (disposed) return;
       disposed = true;
       geo.dispose();
+      casterGeo.dispose();
       sgeo.dispose();
       skinMat.dispose();
       strandMat.dispose();
