@@ -50,30 +50,72 @@ export function furFlow(part: number, bind: [number, number, number], normal: [n
   let tx = 0;
   let ty = 0;
   let tz = 0;
+  /* 第二方向：主方向与法线平行时投影会退化成零向量（毛丝只能顺着法线长，从正面看就是一块秃斑 + 放射状毛旋），
+     所以再给一个与主方向不共线的备用方向，按各自的投影强度加权 */
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
   if (part === 1 || part === 2) {
-    /* 耳：朝耳尖（向上、略向外） */
+    /* 耳：朝耳尖（向上、略向外）；备用：朝下 */
     tx = 0.1;
     ty = Math.sign(bind[1]) * 0.4;
     tz = 1;
+    sz = -1;
   } else if (bind[2] < 12.5 && bind[0] > -24) {
-    /* 四肢：毛朝下 */
+    /* 四肢：毛朝下；备用：朝后 */
     tz = -1;
+    sx = -1;
   } else {
-    /* 躯干 / 头 / 尾：毛朝后（尾根方向），腹部略朝下 */
+    /* 躯干 / 头 / 尾：毛朝后（尾根方向），腹部略朝下；备用：朝下 */
     tx = -1;
     tz = -0.25;
+    sz = -1;
   }
-  const d = tx * normal[0] + ty * normal[1] + tz * normal[2];
-  let fx = tx - normal[0] * d;
-  let fy = ty - normal[1] * d;
-  let fz = tz - normal[2] * d;
-  const l = Math.hypot(fx, fy, fz) || 1;
-  fx /= l;
-  fy /= l;
-  fz /= l;
-  out[o] = fx;
-  out[o + 1] = fy;
-  out[o + 2] = fz;
+  const nx = normal[0];
+  const ny = normal[1];
+  const nz = normal[2];
+  const d1 = tx * nx + ty * ny + tz * nz;
+  const ax = tx - nx * d1;
+  const ay = ty - ny * d1;
+  const az = tz - nz * d1;
+  const l1 = Math.hypot(ax, ay, az);
+  const d2 = sx * nx + sy * ny + sz * nz;
+  const bx = sx - nx * d2;
+  const by = sy - ny * d2;
+  const bz = sz - nz * d2;
+  const l2 = Math.hypot(bx, by, bz);
+  const s1 = l1 / Math.hypot(tx, ty, tz);
+  const s2 = l2 / Math.hypot(sx, sy, sz);
+  let fx = 0;
+  let fy = 0;
+  let fz = 0;
+  if (l1 > 1e-6) {
+    fx += (ax / l1) * s1;
+    fy += (ay / l1) * s1;
+    fz += (az / l1) * s1;
+  }
+  if (l2 > 1e-6) {
+    fx += (bx / l2) * s2;
+    fy += (by / l2) * s2;
+    fz += (bz / l2) * s2;
+  }
+  let l = Math.hypot(fx, fy, fz);
+  if (l < 0.3) {
+    /* 两个方向的投影互相抵消：直接用第二方向（它在这里的投影长度必然不小） */
+    if (l2 > 1e-6) {
+      fx = bx / l2;
+      fy = by / l2;
+      fz = bz / l2;
+    } else {
+      fx = ax / (l1 || 1);
+      fy = ay / (l1 || 1);
+      fz = az / (l1 || 1);
+    }
+    l = 1;
+  }
+  out[o] = fx / l;
+  out[o + 1] = fy / l;
+  out[o + 2] = fz / l;
 }
 
 /** 毛长比例（1 = 标准）。吻端、鼻镜、眼睑、爪垫几乎无毛；耳短；面部越靠吻端越短。 */
