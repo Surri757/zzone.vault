@@ -27,12 +27,43 @@ export interface CatStrands {
   params: Float32Array;
   /** 每根毛：环境遮蔽 */
   ao: Float32Array;
+  /** 每根毛：所属毛簇的随机量（0..1）—— 同一簇的毛共用一个值，簇与簇之间因此有明暗与反光的差别 */
+  cid: Float32Array;
+  /**
+   * 每根毛：到簇心的偏移（绑定坐标，切平面内）+ 这簇的收拢强度（0 = 不收拢）。
+   * 偏移是**绑定坐标里的向量**，在顶点着色器里加到毛根上之后才做蒙皮 —— 簇心因此跟毛根走同一套骨骼权重，动画时毛簇不会散。
+   */
+  clump: Float32Array;
   skinIndex: Uint16Array;
   skinWeight: Float32Array;
   /** 段数 */
   seg: number;
   /** 毛丝根数 */
   count: number;
+}
+
+/** 3D 值噪声（0..1）：毛流扰动在 CPU 上按毛根算一次（顶点着色器里算会让 180 万个顶点各多几次噪声） */
+function noise3(x: number, y: number, z: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const uz = fz * fz * (3 - 2 * fz);
+  const h = (a: number, b: number, c: number): number => {
+    let n = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(c, 1274126177);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  const l = (a: number, b: number, t: number): number => a + (b - a) * t;
+  const x00 = l(h(ix, iy, iz), h(ix + 1, iy, iz), ux);
+  const x10 = l(h(ix, iy + 1, iz), h(ix + 1, iy + 1, iz), ux);
+  const x01 = l(h(ix, iy, iz + 1), h(ix + 1, iy, iz + 1), ux);
+  const x11 = l(h(ix, iy + 1, iz + 1), h(ix + 1, iy + 1, iz + 1), ux);
+  return l(l(x00, x10, uy), l(x01, x11, uy), uz);
 }
 
 function mulberry32(seed: number): () => number {
@@ -122,6 +153,7 @@ function buildStrands(
   const flowA = new Float32Array(count * 3);
   const params = new Float32Array(count * 4);
   const aoS = new Float32Array(count);
+  const scaleS = new Float32Array(count);
   const skinIndex = new Uint16Array(count * 4);
   const skinWeight = new Float32Array(count * 4);
   for (let n = 0; n < count; n++) {
@@ -161,7 +193,11 @@ function buildStrands(
     const sx = fy * nz - fz * ny;
     const sy = fz * nx - fx * nz;
     const sz = fx * ny - fy * nx;
-    const fr = (rnd() - 0.5) * 2 * FUR.frizz;
+    /* 毛流扰动：低频（相邻区域差 10–25°，肩 / 臀 / 腿后侧的走向变化）+ 中频（把单根毛的偏角放大）+ 每根毛自己的随机偏角。
+       三者都是在切平面内绕法线转同一个角度，所以不会把毛流推出切平面，也不会造出新的奇点 */
+    const aLow = (noise3(p[0] * FUR.flowLowFreq, p[1] * FUR.flowLowFreq, p[2] * FUR.flowLowFreq) - 0.5) * 2 * FUR.flowLow;
+    const aMid = (noise3(p[0] * FUR.flowMidFreq + 17.3, p[1] * FUR.flowMidFreq + 5.1, p[2] * FUR.flowMidFreq + 9.7) - 0.5) * 2 * FUR.flowMid;
+    const fr = aLow + aMid + (rnd() - 0.5) * 2 * FUR.frizz;
     const cf = Math.cos(fr);
     const sf = Math.sin(fr);
     fx = fx * cf + sx * sf;
@@ -169,9 +205,12 @@ function buildStrands(
     fz = fz * cf + sz * sf;
     const fs = furScale[a] * w0 + furScale[b] * u + furScale[c] * w;
     const aoV = ao[a] * w0 + ao[b] * u + ao[c] * w;
-    /* 毛长：躯干上就是 FUR.len 的范围；面部 / 腿下段 / 爪 / 耳按部位比例缩短 */
+    /* 毛长：躯干上就是 FUR.len 的范围；面部 / 腿下段 / 爪 / 耳按部位比例缩短。
+       再乘一个均值 1 的随机量（±lenJitter）：轮廓的参差靠它，量级不变（不长成一只长毛猫） */
     const lr = guard ? FUR.guardLen : FUR.len;
-    const L = (lr[0] + (lr[1] - lr[0]) * rnd()) * (0.3 + 0.7 * Math.min(1.6, fs));
+    const jit = 1 - FUR.lenJitter + 2 * FUR.lenJitter * rnd();
+    const L = (lr[0] + (lr[1] - lr[0]) * rnd()) * (0.3 + 0.7 * Math.min(1.6, fs)) * jit;
+    scaleS[n] = fs;
     const ar = guard ? FUR.guardLift : FUR.lift;
     const lift = ar[0] + (ar[1] - ar[0]) * rnd();
     const W = (guard ? FUR.guardWidth : FUR.width) * (0.8 + 0.4 * rnd());
@@ -199,7 +238,109 @@ function buildStrands(
       skinWeight[q + k] = wgt[dv * 4 + k];
     }
   }
-  return { template, indices, root, normal, flow: flowA, params, ao: aoS, skinIndex, skinWeight, seg: SEG, count };
+  /* —— 毛簇（clumping）——
+     毛根本身已经是按面积均匀随机撒的，所以「按顺序扫毛根、周围 FUR.clump 内没有簇心就自己当簇心」就是一个
+     dart-throwing Poisson 盘：簇心是蓝噪声分布（不是网格），每簇的毛丝数也自然不均匀。
+     簇心取的是**毛根数组里的另一根毛**，偏移量存成绑定坐标里的向量，顶点着色器里加到毛根上再做蒙皮 ——
+     簇心因此跟毛根共用同一套 skinIndex / skinWeight，动画时不会散。 */
+  const clump = new Float32Array(count * 4);
+  const cid = new Float32Array(count);
+  const CR = FUR.clump;
+  const NX = Math.ceil((BOUNDS.max[0] - BOUNDS.min[0]) / CR) + 3;
+  const NY = Math.ceil((BOUNDS.max[1] - BOUNDS.min[1]) / CR) + 3;
+  const NZ = Math.ceil((BOUNDS.max[2] - BOUNDS.min[2]) / CR) + 3;
+  const cellOf = (v: number, lo: number, n: number): number => Math.max(1, Math.min(n - 2, Math.floor((v - lo) / CR) + 1));
+  const cellCenter = new Int32Array(NX * NY * NZ).fill(-1);
+  const isCenter = new Uint8Array(count);
+  const CR2 = CR * CR;
+  for (let n = 0; n < count; n++) {
+    const x = root[n * 3];
+    const y = root[n * 3 + 1];
+    const z = root[n * 3 + 2];
+    const ci = cellOf(x, BOUNDS.min[0], NX);
+    const cj = cellOf(y, BOUNDS.min[1], NY);
+    const ck = cellOf(z, BOUNDS.min[2], NZ);
+    const here = (ck * NY + cj) * NX + ci;
+    /* 这一格里已经有簇心，或 26 个邻格里有一个簇心离得比 CR 近 → 这根毛并进已有的簇 */
+    let ok = cellCenter[here] < 0;
+    if (ok) {
+      for (let dk = -1; dk <= 1 && ok; dk++) {
+        for (let dj = -1; dj <= 1 && ok; dj++) {
+          for (let di = -1; di <= 1; di++) {
+            const c = cellCenter[here + (dk * NY + dj) * NX + di];
+            if (c < 0) continue;
+            const dx = root[c * 3] - x;
+            const dy = root[c * 3 + 1] - y;
+            const dz = root[c * 3 + 2] - z;
+            if (dx * dx + dy * dy + dz * dz < CR2) {
+              ok = false;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (ok) {
+      cellCenter[here] = n;
+      isCenter[n] = 1;
+    }
+  }
+  for (let n = 0; n < count; n++) {
+    const q = n * 4;
+    if (isCenter[n]) {
+      clump[q + 3] = 0;
+      cid[n] = noise3(root[n * 3] * 3.1 + 4.2, root[n * 3 + 1] * 3.1 + 8.8, root[n * 3 + 2] * 3.1 + 1.6);
+      continue;
+    }
+    const x = root[n * 3];
+    const y = root[n * 3 + 1];
+    const z = root[n * 3 + 2];
+    const ci = cellOf(x, BOUNDS.min[0], NX);
+    const cj = cellOf(y, BOUNDS.min[1], NY);
+    const ck = cellOf(z, BOUNDS.min[2], NZ);
+    const here = (ck * NY + cj) * NX + ci;
+    let best = -1;
+    let bd = Infinity;
+    for (let dk = -1; dk <= 1; dk++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          const c = cellCenter[here + (dk * NY + dj) * NX + di];
+          if (c < 0) continue;
+          const dx = root[c * 3] - x;
+          const dy = root[c * 3 + 1] - y;
+          const dz = root[c * 3 + 2] - z;
+          const d = dx * dx + dy * dy + dz * dz;
+          if (d < bd) {
+            bd = d;
+            best = c;
+          }
+        }
+      }
+    }
+    if (best < 0) continue;
+    /* 偏移投回切平面：簇心是另一根毛的毛根，本来就在表面上，投掉法向分量只是防止在高曲率处（耳、趾）把毛拉进体内 */
+    const nx = normal[n * 3];
+    const ny = normal[n * 3 + 1];
+    const nz = normal[n * 3 + 2];
+    let ox = root[best * 3] - x;
+    let oy = root[best * 3 + 1] - y;
+    let oz = root[best * 3 + 2] - z;
+    const d = ox * nx + oy * ny + oz * nz;
+    ox -= nx * d;
+    oy -= ny * d;
+    oz -= nz * d;
+    clump[q] = ox;
+    clump[q + 1] = oy;
+    clump[q + 2] = oz;
+    /* 收拢强度：每簇一个随机量（有的簇紧、有的松）；短毛部位（面部 / 爪 / 耳）按毛长比例收弱，否则偏移比毛还长；
+       针毛只收一半 —— 簇梢里探出来的长毛就是它，轮廓上的绒尖也靠它 */
+    const cr = noise3(root[best * 3] * 3.1 + 4.2, root[best * 3 + 1] * 3.1 + 8.8, root[best * 3 + 2] * 3.1 + 1.6);
+    cid[n] = cr;
+    const short = Math.min(1, scaleS[n] / 0.8);
+    const g = n >= FUR.under ? 0.5 : 1;
+    clump[q + 3] = FUR.clumpPull * (0.6 + 0.8 * cr) * short * g;
+  }
+  return { template, indices, root, normal, flow: flowA, params, ao: aoS, clump, cid, skinIndex, skinWeight, seg: SEG, count };
 }
 
 export interface CatMesh {
