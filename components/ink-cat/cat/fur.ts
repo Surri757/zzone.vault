@@ -39,7 +39,7 @@ export const FUR = {
   /** 毛簇：Poisson 盘的半径（cm）—— 约 0.5–0.9 cm 一簇 */
   clump: 0.82,
   /** 毛簇的收拢强度：毛梢向簇心拉过去多少（1 = 毛梢全部并到簇心）；针毛只收一半，从簇梢里探出来 */
-  clumpPull: 0.82,
+  clumpPull: 0.55,
   /** 毛长的随机量：毛长 × (1 ± lenJitter)，均值不变（轮廓参差，不加长） */
   lenJitter: 0.38,
   /** 毛梢保留的宽度比例（0.35 = 末端还有 35% 宽，不再收成尖刺） */
@@ -146,7 +146,7 @@ export function furScale(part: number, p: V3): number {
   const x = p[0];
   const y = p[1];
   const z = p[2];
-  let s = 1 - 0.5 * smooth(1.5, 5.2, x - HEAD[0]);
+  let s = 1 - 0.62 * smooth(1.2, 4.8, x - HEAD[0]);
   /* 鼻镜与嘴线周围 */
   const nd = Math.hypot((x - NOSE.c[0]) / 1.5, y / 1.5, (z - NOSE.c[2]) / 1.25);
   s *= smooth(0.75, 1.7, nd);
@@ -154,9 +154,11 @@ export function furScale(part: number, p: V3): number {
   const ed = Math.hypot((x - J.eye[0]) / 1.6, (Math.abs(y) - J.eye[1]) / 1.6, (z - J.eye[2]) / 1.5);
   s *= smooth(0.8, 1.6, ed);
   /* 爪：短毛；四肢下段（腕 / 飞节以下）也比躯干短 */
-  s *= 0.55 + 0.45 * smooth(0.8, 6.0, z);
+  s *= 0.45 + 0.55 * smooth(0.8, 6.0, z);
   if (z < 12.5 && x > -24) s *= 0.45 + 0.55 * smooth(6.0, 13.0, z);
-  /* 腹侧与胸前：略长 */
-  if (z > 10 && z < 20 && x > -16 && x < 12) s *= 1.15;
+  /* 腹侧与胸前：软长毛（真猫的腹部与胸口毛明显比背部长、软） */
+  if (z > 9 && z < 20 && x > -16 && x < 12) s *= 1.32;
+  /* 尾：越靠尾尖越长 */
+  if (x < -22) s *= 1.0 + 0.3 * smooth(-22, -44, x);
   return s;
 }

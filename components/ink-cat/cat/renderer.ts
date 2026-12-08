@@ -327,7 +327,7 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
       shadowCam.updateMatrixWorld(true);
       U.uShadowMatrix.value.multiplyMatrices(shadowCam.projectionMatrix, shadowCam.matrixWorldInverse);
       U.uShadowBias.value = 0.5 / (shadowCam.far - shadowCam.near);
-      U.uShadowSoft.value = Math.max(1.5, Math.min(4, 0.28 / ((2 * R) / SHADOW_RES)));
+      U.uShadowSoft.value = Math.max(2, Math.min(5, 0.38 / ((2 * R) / SHADOW_RES)));
 
       const g = frame.ground;
       groundMesh.visible = !!g;
@@ -335,7 +335,7 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
         groundMat.uniforms.uGround.value.set(g.color[0], g.color[1], g.color[2]);
         groundMat.uniforms.uShadowK.value = g.shadowK;
         groundMat.uniforms.uOpaque.value = g.opaque ? 1 : 0;
-        groundMat.uniforms.uSoftK.value = g.opaque ? 2.4 : 2.2;
+        groundMat.uniforms.uSoftK.value = g.opaque ? 3.0 : 2.4;
         groundMesh.position.set(mx, my, 0);
         /* 影棚地面要铺满画布；封面的纸面阴影只需要盖住猫的落影那一块 */
         groundMesh.scale.set(g.opaque ? 600 : R + 25, g.opaque ? 600 : R + 25, 1);
