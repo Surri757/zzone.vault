@@ -17,7 +17,7 @@ const g = (n: number): string => {
 };
 const v3 = (v: readonly number[]): string => `vec3(${g(v[0])}, ${g(v[1])}, ${g(v[2])})`;
 const EYE_C = J.eye;
-const EYE_R: readonly number[] = [1.38, 1.38, 1.08];
+const EYE_R: readonly number[] = [1.5, 1.5, 1.17];
 
 /* —— 共用片段 —— */
 const NOISE_GLSL = [
@@ -62,14 +62,14 @@ const BLACKNESS_GLSL = [
   "  dorsal *= smoothstep(0.14, 0.36, n1 + 0.12 * sin(p.x * 0.22 + seed));",
   "  /* 头顶与颊侧：黑；眉心一道白 blaze；吻部与下颌白。",
   "     颊斑的中心是 (HEAD.x + 1.0, ±2.6, HEAD.z - 1.0)：眼周与脸侧是黑的，吻部（|y| < 1.2）留白。 */",
-  `  float head = smoothstep(13.4, 14.8, p.x + (n2 - 0.5) * 1.2) * step(p.x, 26.4);`,
-  `  float cap = smoothstep(${g(HEAD[2] + 1.4)}, ${g(HEAD[2] + 2.0)}, p.z + (n2 - 0.5) * 2.2) * head;`,
-  `  vec3 cq = p - vec3(${g(HEAD[0] + 0.3)}, sign(p.y) * 2.9, ${g(HEAD[2] - 1.0)});`,
+  `  float head = smoothstep(13.5, 14.9, p.x + (n2 - 0.5) * 1.2) * step(p.x, 27.2);`,
+  `  float cap = smoothstep(${g(HEAD[2] + 1.52)}, ${g(HEAD[2] + 2.16)}, p.z + (n2 - 0.5) * 2.2) * head;`,
+  `  vec3 cq = p - vec3(${g(HEAD[0] + 0.32)}, sign(p.y) * 3.13, ${g(HEAD[2] - 1.08)});`,
   "  /* 过渡带要窄：宽了黑白交界会混成一整片均匀的灰（评审要的是毛的交错，不是一条灰带） */",
-  "  float cheek = 1.0 - smoothstep(0.93, 1.06, length(cq / vec3(3.4, 3.3, 3.1)) + (n2 - 0.5) * 0.45);",
+  "  float cheek = 1.0 - smoothstep(0.93, 1.06, length(cq / vec3(3.67, 3.56, 3.35)) + (n2 - 0.5) * 0.45);",
   "  cheek *= head;",
   "  float blaze = smoothstep(0.55 + 0.5 * uSeed, 1.15 + 0.5 * uSeed, abs(p.y) + (n2 - 0.5) * 0.5);",
-  `  cap *= mix(1.0, blaze, smoothstep(${g(HEAD[0] - 0.6)}, ${g(HEAD[0] + 1.4)}, p.x));`,
+  `  cap *= mix(1.0, blaze, smoothstep(${g(HEAD[0] - 0.65)}, ${g(HEAD[0] + 1.5)}, p.x));`,
   "  float face = max(cap, cheek);",
   "  /* 尾：整条黑（尾尖留白在细尾巴上会读成一颗白色圆球）；",
   "     黑一直包到尾根里面（x < -21、高于 17），尾巴抬起来时尾根不会翻出一圈白 */",

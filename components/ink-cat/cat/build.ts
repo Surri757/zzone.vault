@@ -525,7 +525,7 @@ function addWhiskers(b: Builder, side: 1 | -1): void {
       const p = add(add(r1, dir, t * len), [0, 0, -1], 1.9 * t * t);
       /* 四棱柱而不是扁条：扁条从侧面看会变成一条零宽的线，评审读成「带黑色端点的虚线」。
          粗细保持不变、靠 alpha 渐隐做出「越靠梢越细」（几何收细到亚像素会渲染成串珠） */
-      const rad = 0.034;
+      const rad = 0.027;
       prev.push(b.vert(add(p, side2, -rad), [-side2[0], -side2[1], -side2[2]], 4, t, 0, head));
       prev.push(b.vert(add(p, upv, rad), upv, 4, t, 0, head));
       prev.push(b.vert(add(p, side2, rad), side2, 4, t, 0, head));

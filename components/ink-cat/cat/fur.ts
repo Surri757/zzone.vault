@@ -29,7 +29,7 @@ export const FUR = {
   lift: [0.2, 0.36] as const,
   guardLift: [0.34, 0.56] as const,
   /** 毛丝在切平面内的随机偏角（弧度）：毛流不是一根根平行线 */
-  frizz: 0.14,
+  frizz: 0.21,
   /** 低频毛流扰动：按绑定坐标的 3D 噪声，频率（/cm）与幅度（弧度）—— 相邻区域的毛流差 10–25° */
   flowLowFreq: 0.25,
   flowLow: 0.17,
@@ -58,7 +58,7 @@ export const FUR = {
 } as const;
 
 /** 鼻镜（绑定坐标）：吻端前上方的一小块。着色器里的鼻镜 / 鼻孔与毛长都用这一处 */
-export const NOSE = { c: [25.4, 0, 24.95] as V3, r: [0.6, 0.85, 0.55] as V3 };
+export const NOSE = { c: [25.9, 0, 24.87] as V3, r: [0.65, 0.92, 0.6] as V3 };
 
 const smooth = (a: number, b: number, v: number): number => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
