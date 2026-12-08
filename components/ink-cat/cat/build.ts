@@ -7,26 +7,32 @@ import { catField, computeSkin } from "./field";
 import { FUR, furFlow, furScale } from "./fur";
 import { surfaceNets } from "./mesher";
 
-/** 毛撮几何：每撮毛是一条沿毛流生长、面向镜头的带子（渲染时在顶点着色器里展开） */
+/**
+ * 毛丝几何：实例化。每根毛只有一个实例（毛根 + 法线 + 毛流 + 毛长 / 粗细 / 抬起角 / 随机 id），
+ * 模板几何（(seg+1)*2 个顶点，全猫共用一份）在顶点着色器里沿「毛流 + 抬起角」长出中心线，
+ * 再按「毛方向 × 视线」展开成面向镜头的细带。
+ */
 export interface CatStrands {
-  /** 毛撮中心（绑定坐标） */
-  center: Float32Array;
-  /** 毛根处的表面法线 */
+  /** 模板顶点：(沿毛长 0..1, 横向 ±1, 0) */
+  template: Float32Array;
+  /** 模板索引（seg 个四边形） */
+  indices: Uint16Array;
+  /** 每根毛：毛根（绑定坐标） */
+  root: Float32Array;
+  /** 每根毛：毛根处的表面法线（绑定坐标） */
   normal: Float32Array;
-  /** 这一段毛的方向（绑定坐标） */
-  dir: Float32Array;
-  /** (沿毛长 0..1, 横向 ±1) */
-  uv: Float32Array;
-  /** 半宽（cm） */
-  half: Float32Array;
-  /** 每撮毛的随机 id（0..1） */
-  id: Float32Array;
+  /** 每根毛：毛流方向（绑定坐标，切平面内单位向量） */
+  flow: Float32Array;
+  /** 每根毛：（毛长 cm, 粗细 cm, 抬起角 rad, 随机 id 0..1） */
+  params: Float32Array;
+  /** 每根毛：环境遮蔽 */
   ao: Float32Array;
   skinIndex: Uint16Array;
   skinWeight: Float32Array;
-  indices: Uint32Array;
-  vertexCount: number;
-  tufts: number;
+  /** 段数 */
+  seg: number;
+  /** 毛丝根数 */
+  count: number;
 }
 
 function mulberry32(seed: number): () => number {
@@ -40,7 +46,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** 在长毛的表面上按面积加权撒毛撮：底绒（短、密、贴伏）+ 针毛（长、稀、抬起） */
+/** 在长毛的表面上按面积加权撒毛丝：底绒（短、密、贴伏）+ 针毛（长、稀、抬起）。每根毛只存一个实例 */
 function buildStrands(
   pos: number[],
   nor: number[],
@@ -89,21 +95,36 @@ function buildStrands(
     return lo;
   };
   const SEG = FUR.seg;
-  const tufts = FUR.under + FUR.guard;
-  const vc = tufts * (SEG + 1) * 2;
-  const center = new Float32Array(vc * 3);
-  const normal = new Float32Array(vc * 3);
-  const dir = new Float32Array(vc * 3);
-  const uv = new Float32Array(vc * 2);
-  const half = new Float32Array(vc);
-  const id = new Float32Array(vc);
-  const aoS = new Float32Array(vc);
-  const skinIndex = new Uint16Array(vc * 4);
-  const skinWeight = new Float32Array(vc * 4);
-  const indices = new Uint32Array(tufts * SEG * 6);
-  let v = 0;
-  let ii = 0;
-  for (let n = 0; n < tufts; n++) {
+  const count = FUR.under + FUR.guard;
+  /* 模板几何：全猫共用一份，(SEG+1)*2 个顶点 */
+  const template = new Float32Array((SEG + 1) * 2 * 3);
+  for (let i = 0; i <= SEG; i++) {
+    for (let k = 0; k < 2; k++) {
+      const v = i * 2 + k;
+      template[v * 3] = i / SEG;
+      template[v * 3 + 1] = k === 0 ? -1 : 1;
+      template[v * 3 + 2] = 0;
+    }
+  }
+  const indices = new Uint16Array(SEG * 6);
+  for (let i = 0; i < SEG; i++) {
+    const q = i * 2;
+    indices[i * 6] = q;
+    indices[i * 6 + 1] = q + 1;
+    indices[i * 6 + 2] = q + 3;
+    indices[i * 6 + 3] = q;
+    indices[i * 6 + 4] = q + 3;
+    indices[i * 6 + 5] = q + 2;
+  }
+  /* 实例属性：每根毛 3+3+3+4+1+4+4 = 22 个数（skinIndex 是 uint16），15 万根约 12 MB */
+  const root = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const flowA = new Float32Array(count * 3);
+  const params = new Float32Array(count * 4);
+  const aoS = new Float32Array(count);
+  const skinIndex = new Uint16Array(count * 4);
+  const skinWeight = new Float32Array(count * 4);
+  for (let n = 0; n < count; n++) {
     const guard = n >= FUR.under;
     const ti = pick() * 3;
     const a = tri[ti];
@@ -122,78 +143,63 @@ function buildStrands(
       arr[a * k + 2] * w0 + arr[b * k + 2] * u + arr[c * k + 2] * w
     ];
     const p = mix3(pos, 3);
-    let nr = mix3(nor, 3);
+    const nr = mix3(nor, 3);
     const nl = Math.hypot(nr[0], nr[1], nr[2]) || 1;
-    nr = [nr[0] / nl, nr[1] / nl, nr[2] / nl];
-    let fl = mix3(flow, 3);
-    const fl2 = Math.hypot(fl[0], fl[1], fl[2]) || 1;
-    fl = [fl[0] / fl2, fl[1] / fl2, fl[2] / fl2];
+    const nx = nr[0] / nl;
+    const ny = nr[1] / nl;
+    const nz = nr[2] / nl;
+    /* 毛流：投回切平面并归一化，再在切平面内随机偏一点（毛流不是一根根平行线） */
+    const fl = mix3(flow, 3);
+    const fd = fl[0] * nx + fl[1] * ny + fl[2] * nz;
+    let fx = fl[0] - nx * fd;
+    let fy = fl[1] - ny * fd;
+    let fz = fl[2] - nz * fd;
+    const fl2 = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl2;
+    fy /= fl2;
+    fz /= fl2;
+    const sx = fy * nz - fz * ny;
+    const sy = fz * nx - fx * nz;
+    const sz = fx * ny - fy * nx;
+    const fr = (rnd() - 0.5) * 2 * FUR.frizz;
+    const cf = Math.cos(fr);
+    const sf = Math.sin(fr);
+    fx = fx * cf + sx * sf;
+    fy = fy * cf + sy * sf;
+    fz = fz * cf + sz * sf;
     const fs = furScale[a] * w0 + furScale[b] * u + furScale[c] * w;
     const aoV = ao[a] * w0 + ao[b] * u + ao[c] * w;
-    const L = (guard ? FUR.guardLen : FUR.len) * (0.35 + 0.65 * Math.min(1.6, fs)) * (0.75 + 0.5 * rnd());
-    const lr = guard ? FUR.guardLift : FUR.lift;
-    const lift = lr[0] + (lr[1] - lr[0]) * rnd();
+    /* 毛长：躯干上就是 FUR.len 的范围；面部 / 腿下段 / 爪 / 耳按部位比例缩短 */
+    const lr = guard ? FUR.guardLen : FUR.len;
+    const L = (lr[0] + (lr[1] - lr[0]) * rnd()) * (0.3 + 0.7 * Math.min(1.6, fs));
+    const ar = guard ? FUR.guardLift : FUR.lift;
+    const lift = ar[0] + (ar[1] - ar[0]) * rnd();
     const W = (guard ? FUR.guardWidth : FUR.width) * (0.8 + 0.4 * rnd());
     const rid = rnd();
-    /* 毛的侧向「毛躁」：每撮毛在切平面内随机偏一点 */
-    const sx = fl[1] * nr[2] - fl[2] * nr[1];
-    const sy = fl[2] * nr[0] - fl[0] * nr[2];
-    const sz = fl[0] * nr[1] - fl[1] * nr[0];
-    const fr = (rnd() - 0.5) * 0.28;
-    let cx = p[0];
-    let cy = p[1];
-    let cz = p[2];
-    const v0 = v;
-    for (let i = 0; i <= SEG; i++) {
-      const t = i / SEG;
-      const th = lift * (1 - 0.55 * t);
-      let dx = fl[0] * Math.cos(th) + nr[0] * Math.sin(th) + sx * fr;
-      let dy = fl[1] * Math.cos(th) + nr[1] * Math.sin(th) + sy * fr;
-      let dz = fl[2] * Math.cos(th) + nr[2] * Math.sin(th) + sz * fr;
-      const dl = Math.hypot(dx, dy, dz) || 1;
-      dx /= dl;
-      dy /= dl;
-      dz /= dl;
-      if (i > 0) {
-        cx += dx * (L / SEG);
-        cy += dy * (L / SEG);
-        cz += dz * (L / SEG);
-      }
-      const hw = (W / 2) * (1 - 0.72 * t);
-      for (const s of [-1, 1]) {
-        center[v * 3] = cx;
-        center[v * 3 + 1] = cy;
-        center[v * 3 + 2] = cz;
-        normal[v * 3] = nr[0];
-        normal[v * 3 + 1] = nr[1];
-        normal[v * 3 + 2] = nr[2];
-        dir[v * 3] = dx;
-        dir[v * 3 + 1] = dy;
-        dir[v * 3 + 2] = dz;
-        uv[v * 2] = t;
-        uv[v * 2 + 1] = s;
-        half[v] = hw;
-        id[v] = rid;
-        aoS[v] = aoV;
-        /* 整撮毛跟毛根所在的顶点走（毛很短，差异可忽略） */
-        for (let k = 0; k < 4; k++) {
-          skinIndex[v * 4 + k] = skin[a * 4 + k];
-          skinWeight[v * 4 + k] = wgt[a * 4 + k];
-        }
-        v++;
-      }
-    }
-    for (let i = 0; i < SEG; i++) {
-      const q = v0 + i * 2;
-      indices[ii++] = q;
-      indices[ii++] = q + 1;
-      indices[ii++] = q + 3;
-      indices[ii++] = q;
-      indices[ii++] = q + 3;
-      indices[ii++] = q + 2;
+    const o = n * 3;
+    const q = n * 4;
+    root[o] = p[0];
+    root[o + 1] = p[1];
+    root[o + 2] = p[2];
+    normal[o] = nx;
+    normal[o + 1] = ny;
+    normal[o + 2] = nz;
+    flowA[o] = fx;
+    flowA[o + 1] = fy;
+    flowA[o + 2] = fz;
+    params[q] = L;
+    params[q + 1] = W;
+    params[q + 2] = lift;
+    params[q + 3] = rid;
+    aoS[n] = aoV;
+    /* 蒙皮：跟毛根所在三角形里重心最大的那个顶点走（毛很短，差异可忽略） */
+    const dv = w0 >= u && w0 >= w ? a : u >= w ? b : c;
+    for (let k = 0; k < 4; k++) {
+      skinIndex[q + k] = skin[dv * 4 + k];
+      skinWeight[q + k] = wgt[dv * 4 + k];
     }
   }
-  return { center, normal, dir, uv, half, id, ao: aoS, skinIndex, skinWeight, indices, vertexCount: vc, tufts };
+  return { template, indices, root, normal, flow: flowA, params, ao: aoS, skinIndex, skinWeight, seg: SEG, count };
 }
 
 export interface CatMesh {

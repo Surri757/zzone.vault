@@ -1,7 +1,7 @@
 /**
  * 新猫的 three.js 渲染器：SkinnedMesh + 自写 GLSL，纯代码逐帧渲染。
  *
- * - 毛发：皮肤层（SkinnedMesh）+ 毛撮层（SkinnedMesh，2.4 万撮毛，每撮 3 段带状几何）。
+ * - 毛发：皮肤层（SkinnedMesh）+ 毛丝层（SkinnedMesh + InstancedBufferGeometry，15 万根实例化细毛丝）。
  * - 软阴影：先从光源方向渲一张深度图（只有皮肤层参与投影），主着色器里做泊松盘 PCF。
  * - 相机：正交、仰角由调用方给（封面用 33° 左右，比旧猫的 55° 低得多，侧面轮廓才立得住）。
  * 地面是 z = 0 的平面：屏幕 x = 地面 x·k，屏幕 y = 地面 y·sin(仰角)·k − 高度·cos(仰角)·k。
@@ -82,19 +82,19 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
   geo.setAttribute("flow", new THREE.BufferAttribute(data.flow, 3));
   geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
 
-  /* 毛撮几何 */
+  /* 毛丝几何：实例化。模板 (seg+1)*2 个顶点全猫共用一份，每根毛只带 22 个实例属性 */
   const st = data.strands;
-  const sgeo = new THREE.BufferGeometry();
-  sgeo.setAttribute("position", new THREE.BufferAttribute(st.center, 3));
-  sgeo.setAttribute("normal", new THREE.BufferAttribute(st.normal, 3));
-  sgeo.setAttribute("skinIndex", new THREE.BufferAttribute(st.skinIndex, 4));
-  sgeo.setAttribute("skinWeight", new THREE.BufferAttribute(st.skinWeight, 4));
-  sgeo.setAttribute("furDir", new THREE.BufferAttribute(st.dir, 3));
-  sgeo.setAttribute("furUv", new THREE.BufferAttribute(st.uv, 2));
-  sgeo.setAttribute("furHalf", new THREE.BufferAttribute(st.half, 1));
-  sgeo.setAttribute("furId", new THREE.BufferAttribute(st.id, 1));
-  sgeo.setAttribute("ao", new THREE.BufferAttribute(st.ao, 1));
+  const sgeo = new THREE.InstancedBufferGeometry();
+  sgeo.setAttribute("position", new THREE.BufferAttribute(st.template, 3));
   sgeo.setIndex(new THREE.BufferAttribute(st.indices, 1));
+  sgeo.setAttribute("root", new THREE.InstancedBufferAttribute(st.root, 3));
+  sgeo.setAttribute("normal", new THREE.InstancedBufferAttribute(st.normal, 3));
+  sgeo.setAttribute("flow", new THREE.InstancedBufferAttribute(st.flow, 3));
+  sgeo.setAttribute("params", new THREE.InstancedBufferAttribute(st.params, 4));
+  sgeo.setAttribute("ao", new THREE.InstancedBufferAttribute(st.ao, 1));
+  sgeo.setAttribute("skinIndex", new THREE.InstancedBufferAttribute(st.skinIndex, 4));
+  sgeo.setAttribute("skinWeight", new THREE.InstancedBufferAttribute(st.skinWeight, 4));
+  sgeo.instanceCount = st.count;
 
   const bones: THREE.Bone[] = [];
   const inverses: THREE.Matrix4[] = [];
@@ -143,6 +143,9 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
     uPupil: { value: 0.25 },
     uFurDensity: { value: FUR.density },
     uFurLong: { value: FUR.long },
+    /* 毛丝层的屏幕空间参数：画布像素尺寸（算「一个像素对应多长的世界长度」）与最小像素宽度 */
+    uRes: { value: new THREE.Vector2(1, 1) },
+    uFurMinPx: { value: FUR.minPx },
     uGroundZ: { value: 0 },
     uShadowMap: { value: depthTex },
     uShadowMatrix: { value: new THREE.Matrix4() },
@@ -152,7 +155,9 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
     uShadowK: { value: 0.85 }
   };
   const skinMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: FS, side: THREE.DoubleSide, transparent: false, depthTest: true, depthWrite: true });
-  /* 毛撮层：半透明软边混合、不写深度（毛与毛之间不需要排序），画在地面之后 */
+  /* 毛丝层：半透明软边混合、不写深度（毛与毛之间不需要排序），画在地面之后 */
+  /* 选 (c) 不写深度 + alpha 混合：毛丝靠数量叠出毛被，逐根排序没有意义；写深度会在每根毛后面留下「洞」（只挡住后面的毛），
+     alpha-to-coverage 要画布有 MSAA —— 上下文是外部传进来的，antialias 由调用方决定，不能依赖 */
   const strandMat = new THREE.ShaderMaterial({
     uniforms: U,
     vertexShader: STRAND_VS,
@@ -259,6 +264,7 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
       for (let i = 0; i < BONE_COUNT; i++) bones[i].matrixWorld.fromArray(solved.matrices, i * 16);
       const [w, h] = frame.res;
       const k = frame.k;
+      U.uRes.value.set(w, h);
       const se = Math.sin(frame.elev);
       const ce = Math.cos(frame.elev);
       /* 封面推近：以 center 为中心放大 zoom 倍 —— 画布中心对应「未推近画布」上的哪一点 */
