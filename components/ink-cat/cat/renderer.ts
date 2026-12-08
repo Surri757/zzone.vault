@@ -381,7 +381,7 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
         groundMat.uniforms.uGround.value.set(g.color[0], g.color[1], g.color[2]);
         groundMat.uniforms.uShadowK.value = g.shadowK;
         groundMat.uniforms.uOpaque.value = g.opaque ? 1 : 0;
-        groundMat.uniforms.uSoftK.value = g.opaque ? 2.2 : 1.8;
+        groundMat.uniforms.uSoftK.value = g.opaque ? 3.0 : 1.8;
         groundMesh.position.set(mx, my, 0);
         /* 影棚地面要铺满画布；封面的纸面阴影只需要盖住猫的落影那一块 */
         /* 封面的纸面阴影要盖住落影最远的那一端（光斜时落影会被推到身体投影之外 40 cm 以上） */
