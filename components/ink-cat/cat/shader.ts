@@ -8,7 +8,7 @@
  *   轮廓逆光（把毛尖打透）；再加天光与环境遮蔽。毛的各向异性高光跟着毛流走（Kajiya-Kay）。
  * - 眼：虹膜纤维 + 竖瞳（随光）+ 跟着光走的角膜高光与环境反射；鼻镜：鼻孔 + 人中 + 湿高光。
  */
-import { HEAD, J, WHISKER_ROOT } from "./anatomy";
+import { EAR, HEAD, J, WHISKER_ROOT } from "./anatomy";
 import { FUR, NOSE } from "./fur";
 
 const g = (n: number): string => {
@@ -17,7 +17,7 @@ const g = (n: number): string => {
 };
 const v3 = (v: readonly number[]): string => `vec3(${g(v[0])}, ${g(v[1])}, ${g(v[2])})`;
 const EYE_C = J.eye;
-const EYE_R: readonly number[] = [1.5, 1.5, 1.17];
+const EYE_R: readonly number[] = [1.22, 1.22, 0.9];
 
 /* —— 共用片段 —— */
 const NOISE_GLSL = [
@@ -51,31 +51,60 @@ export const SHADOW_GLSL = [
 
 /** 奶牛猫的黑度场：> 0.5 为黑。全部按绑定坐标（cm）算。 */
 const BLACKNESS_GLSL = [
+  /* 耳窝：耳廓内侧是白毛（真猫耳内是稀疏的浅色毛 + 粉灰皮肤），耳背与耳缘是黑的。
+     耳面的参数化见 anatomy.ts 的 EAR：这里用它的逆矩阵把绑定坐标反解成 (u·半宽, v·H, 深度)，
+     深度比耳面中线靠前 = 在耳窝里；靠后 = 在耳背上。左右耳对称，所以先把 y 取绝对值。 */
+  `float earInner(vec3 p) {`,
+  `  if (p.z < 27.2) return 0.0;`,
+  `  vec3 d = vec3(p.x, abs(p.y), p.z) - ${v3(EAR.base)};`,
+  `  vec3 q = vec3(dot(d, ${v3(EAR.inv[0])}), dot(d, ${v3(EAR.inv[1])}), dot(d, ${v3(EAR.inv[2])}));`,
+  `  float v = q.y / ${g(EAR.H)};`,
+  `  if (v < 0.1 || v > 1.02) return 0.0;`,
+  `  float vc = clamp(v, 0.0, 1.0);`,
+  `  float hw = 0.5 * ${g(EAR.W)} * pow(max(0.0, 1.0 - pow(vc, 2.4)), 0.62);`,
+  `  float u = q.x / max(hw, 0.3);`,
+  `  float cup = -${g(EAR.cup)} * pow(max(0.0, 1.0 - u * u), 0.62) * (1.0 - 0.6 * vc) - 0.3 * vc * vc;`,
+  `  return smoothstep(-0.04, 0.10, q.z - cup) * (1.0 - smoothstep(0.80, 0.98, abs(u))) * smoothstep(0.10, 0.24, v);`,
+  `}`,
   "float blackness(vec3 p) {",
   "  float seed = uSeed * 37.0;",
   "  float n1 = fbm(p * 0.085 + seed);",
   "  float n2 = fbm(p * 0.31 + seed * 1.7);",
+  "  float n3 = vnoise(p * 1.7 + seed * 3.1);",
   "  /* 背鞍：躯干上半 + 肩背；后躯压低到 13.5–16 —— 大腿上缘也是黑的，",
   "     否则趴下时大腿一转到上面，那块白毛会从黑毛里翻出来 */",
   "  float dorsalZ = mix(15.5, 13.5, smoothstep(-7.5, -11.0, p.x));",
-  "  float dorsal = smoothstep(dorsalZ + 0.5, dorsalZ + 1.7, p.z) * step(-22.0, p.x) * step(p.x, 14.0);",
+  "  float dorsal = smoothstep(dorsalZ + 0.5, dorsalZ + 1.7, p.z) * step(-22.0, p.x);",
+  "  /* 黑毛在胸前收成一道斜边：白胸从两前腿之间一直白到喉部，边界参差（原来在 x = 14 处是一条竖直硬线） */",
+  "  float bibX = mix(10.2, 16.5, smoothstep(21.5, 27.5, p.z));",
+  "  dorsal *= 1.0 - smoothstep(bibX - 1.3, bibX + 1.3, p.x + (n2 - 0.5) * 2.6);",
   "  dorsal *= smoothstep(0.14, 0.36, n1 + 0.12 * sin(p.x * 0.22 + seed));",
-  "  /* 头顶与颊侧：黑；眉心一道白 blaze；吻部与下颌白。",
-  "     颊斑的中心是 (HEAD.x + 1.0, ±2.6, HEAD.z - 1.0)：眼周与脸侧是黑的，吻部（|y| < 1.2）留白。 */",
-  `  float head = smoothstep(13.5, 14.9, p.x + (n2 - 0.5) * 1.2) * step(p.x, 27.2);`,
-  `  float cap = smoothstep(${g(HEAD[2] + 1.52)}, ${g(HEAD[2] + 2.16)}, p.z + (n2 - 0.5) * 2.2) * head;`,
-  `  vec3 cq = p - vec3(${g(HEAD[0] + 0.32)}, sign(p.y) * 3.13, ${g(HEAD[2] - 1.08)});`,
-  "  /* 过渡带要窄：宽了黑白交界会混成一整片均匀的灰（评审要的是毛的交错，不是一条灰带） */",
-  "  float cheek = 1.0 - smoothstep(0.93, 1.06, length(cq / vec3(3.67, 3.56, 3.35)) + (n2 - 0.5) * 0.45);",
-  "  cheek *= head;",
-  "  float blaze = smoothstep(0.55 + 0.5 * uSeed, 1.15 + 0.5 * uSeed, abs(p.y) + (n2 - 0.5) * 0.5);",
-  `  cap *= mix(1.0, blaze, smoothstep(${g(HEAD[0] - 0.65)}, ${g(HEAD[0] + 1.5)}, p.x));`,
-  "  float face = max(cap, cheek);",
+  "  /* 四肢：白袜只到腕 / 飞节附近，往上是一段参差的过渡 —— 原来整条腿都是白的，",
+  "     与黑色躯干之间是一条水平硬线（评审：腿与躯干衔接处毛被硬切） */",
+  "  float frontLeg = smoothstep(0.6, 2.2, p.x) * (1.0 - smoothstep(9.8, 11.6, p.x)) * (1.0 - smoothstep(11.5, 13.5, p.z));",
+  "  float hindLeg = (1.0 - smoothstep(-8.0, -6.2, p.x)) * (1.0 - smoothstep(-23.0, -24.5, p.x)) * (1.0 - smoothstep(14.5, 16.5, p.z));",
+  "  float sockZ = 7.4 + (n2 - 0.5) * 4.2 + (n1 - 0.5) * 2.6;",
+  "  float leg = max(frontLeg, hindLeg) * smoothstep(sockZ - 0.5, sockZ + 1.1, p.z);",
+  "  dorsal = max(dorsal, leg);",
+  "  /* 头部：头顶、额、颊侧是黑的；白的只有吻部 + 胡须垫 + 下颌 + 喉，外加两眼之间一条窄鼻梁白条（止于额中）。",
+  "     原来那道从吻部一路通到头顶的白 blaze 就是评审说的「面具 / 贴图」。 */",
+  `  float hmask = smoothstep(13.8, 15.2, p.x + (n2 - 0.5) * 1.4) * step(p.x, 27.6) * step(${g(HEAD[2] - 5.4)}, p.z);`,
+  "  float wy = abs(p.y) + (n2 - 0.5) * 0.5 + (n3 - 0.5) * 0.55;",
+  "  /* 吻部 + 胡须垫 + 下颌：一个上窄下宽的圆角三角（参看参考照） */",
+  `  vec3 mq = p - vec3(${g(HEAD[0] + 4.05)}, 0.0, ${g(HEAD[2] - 2.6)});`,
+  "  float muzzle = 1.0 - smoothstep(0.90, 1.06, length(mq / vec3(2.35, 2.75, 2.1)) + (n2 - 0.5) * 0.35);",
+  "  /* 喉：从下颌往下接到白胸 */",
+  `  float throat = (1.0 - smoothstep(2.1, 2.9, wy)) * (1.0 - smoothstep(${g(HEAD[2] - 3.2)}, ${g(HEAD[2] - 2.4)}, p.z)) * step(${g(HEAD[0] - 4.5)}, p.x);`,
+  "  /* 鼻梁白条：两眼之间一条窄缝，止于额中（不通到头顶） */",
+  `  float bw = mix(0.80, 0.28, smoothstep(${g(HEAD[2] - 0.8)}, ${g(HEAD[2] + 1.9)}, p.z));`,
+  `  float bridge = (1.0 - smoothstep(bw * 0.72, bw, wy)) * (1.0 - smoothstep(${g(HEAD[2] + 1.4)}, ${g(HEAD[2] + 2.1)}, p.z + (n2 - 0.5) * 0.9)) * step(${g(HEAD[0] + 1.2)}, p.x);`,
+  "  float whiteHead = max(max(muzzle, throat), bridge);",
+  "  float face = hmask * (1.0 - whiteHead);",
   "  /* 尾：整条黑（尾尖留白在细尾巴上会读成一颗白色圆球）；",
   "     黑一直包到尾根里面（x < -21、高于 17），尾巴抬起来时尾根不会翻出一圈白 */",
   "  float tail = max(step(p.x, -22.0), step(p.x, -18.5) * step(-22.0, p.x) * step(17.0, p.z));",
-  "  float b = max(max(dorsal, face), tail);",
-  "  return b + (n2 - 0.5) * 0.20 + (vnoise(p * 1.7 + seed * 3.1) - 0.5) * 0.16;",
+  "  float b = max(max(dorsal, face), tail) * (1.0 - 0.86 * earInner(p));",
+  "  return b + (n2 - 0.5) * 0.20 + (n3 - 0.5) * 0.16;",
   "}"
 ];
 
@@ -186,7 +215,7 @@ export const FS = [
 
   "  /* —— 胡须 —— */",
   "  if (vPart > 3.5) {",
-  "    float a = (1.0 - abs(vUvw.y)) * (1.0 - smoothstep(0.45, 1.0, vUvw.x));",
+  "    float a = (1.0 - abs(vUvw.y)) * (1.0 - smoothstep(0.55, 1.0, vUvw.x));",
   "    gl_FragColor = vec4(uPaper * a * (0.6 + 0.4 * sh), a);",
   "    return;",
   "  }",
@@ -198,12 +227,12 @@ export const FS = [
   "    float nh = max(dot(N, Hv), 0.0);",
   "    vec3 col = vec3(0.012, 0.012, 0.015);",
   "    /* 眼裂：杏仁形（两端收尖），上眼睑盖住虹膜上缘 —— 评审说旧版是「黄色圆点 + 白色方块高光」 */",
-  "    float hx = 0.62 * (1.0 - pow(min(abs(e.x) / 0.82, 1.0), 2.2));",
+  "    float hx = 0.64 * (1.0 - pow(min(abs(e.x) / 0.88, 1.0), 2.0));",
   "    float top = hx * (1.0 - uBlink);",
   "    float bot = -hx * 0.9;",
   "    float open = (1.0 - smoothstep(top - 0.05, top + 0.05, e.y)) * (1.0 - smoothstep(-bot - 0.05, -bot + 0.05, -e.y));",
   "    /* 虹膜：角膜缘深、内圈亮，放射状纤维（在圆周上取噪声，没有接缝；频率按可见尺寸定，太细就看不见） */",
-  "    float iris = 1.0 - smoothstep(0.70, 0.80, r);",
+  "    float iris = 1.0 - smoothstep(0.78, 0.88, r);",
   "    vec2 cd = e / max(r, 1e-4);",
   "    float fib = vnoise(vec3(cd * 3.0, r * 1.6 + 1.7)) * 0.6 + vnoise(vec3(cd * 7.0, r * 3.0 + 7.1)) * 0.4;",
   "    vec3 ic = mix(uIris * 1.3, uIris * 0.4, smoothstep(0.08, 0.78, r));",
@@ -212,10 +241,10 @@ export const FS = [
   "    ic += uIris * 0.25 * (1.0 - smoothstep(0.10, 0.30, r));",
   "    /* 上眼睑压在眼球上的阴影：眼睛不是一枚平贴的圆片 */",
   "    ic *= 1.0 - 0.55 * smoothstep(0.10, 0.52, e.y) * (1.0 - smoothstep(0.62, 0.80, r));",
-  "    col = mix(col, ic * (0.45 + 0.55 * sh), iris);",
+  "    col = mix(col, ic * (0.68 + 0.32 * sh), iris);",
   "    /* 竖瞳：两端尖的纺锤缝；uPupil 越大越圆（暗处）；瞳孔缘的虹膜更深 */",
-  "    float pw = mix(0.17, 0.46, uPupil);",
-  "    float ph = mix(0.52, 0.62, uPupil);",
+  "    float pw = mix(0.09, 0.32, uPupil);",
+  "    float ph = mix(0.58, 0.68, uPupil);",
   "    float ny = clamp(e.y / ph, -1.0, 1.0);",
   "    float halfW = pw * (1.0 - ny * ny);",
   "    float slit = (1.0 - smoothstep(halfW * 0.75, halfW + 0.02, abs(e.x))) * step(abs(e.y), ph);",
@@ -223,7 +252,7 @@ export const FS = [
   "    col = mix(col, ic * 0.5, pEdge * iris * 0.8);",
   "    col = mix(col, vec3(0.005), slit * iris);",
   "    /* 眼睑的深色边（虹膜外圈） */",
-  "    float lidRim = smoothstep(0.62, 0.72, r) * (1.0 - smoothstep(0.80, 0.92, r));",
+  "    float lidRim = smoothstep(0.70, 0.80, r) * (1.0 - smoothstep(0.88, 0.98, r));",
   "    col = mix(col, vec3(0.015), lidRim * 0.85);",
   "    /* 角膜高光：① 跟着光走的那一点（球面上法线 = 半程向量）；",
   "       ② 环境里的窗 / 柔光箱：无论光从哪来，眼球表面总有一块环境反射 */",
@@ -294,7 +323,7 @@ export const FS = [
   "    col = mix(k, w, white);",
 
   "    /* 眼缘：眼眶一圈的深色眼线 */",
-  `    float eyeRim = 1.0 - smoothstep(0.82, 1.22, length((p - vec3(${g(EYE_C[0])}, sign(p.y) * ${g(EYE_C[1])}, ${g(EYE_C[2])})) / ${v3(EYE_R)}));`,
+  `    float eyeRim = 1.0 - smoothstep(1.0, 1.34, length((p - vec3(${g(EYE_C[0])}, sign(p.y) * ${g(EYE_C[1])}, ${g(EYE_C[2])})) / ${v3(EYE_R)}));`,
   "    col = mix(col, uInk * 1.2, eyeRim * 0.8);",
 
   "    /* 鼻镜：吻端的一小块（白猫粉鼻、黑猫黑鼻）+ 鼻孔 + 湿高光 */",
@@ -308,8 +337,8 @@ export const FS = [
   "      vec2 q2 = nd.yz - vec2(-0.42, -0.12);",
   "      q1 = vec2(q1.x * 0.86 + q1.y * 0.5, -q1.x * 0.5 + q1.y * 0.86);",
   "      q2 = vec2(q2.x * 0.86 - q2.y * 0.5, q2.x * 0.5 + q2.y * 0.86);",
-  "      float nl = length(q1 / vec2(0.24, 0.10));",
-  "      float nr = length(q2 / vec2(0.24, 0.10));",
+  "      float nl = length(q1 / vec2(0.26, 0.11));",
+  "      float nr = length(q2 / vec2(0.26, 0.11));",
   "      float nostril = 1.0 - smoothstep(0.55, 1.0, min(nl, nr));",
   "      vec3 nc = mix(uNose, uInk * 1.2, 1.0 - white) * (0.55 + 0.5 * wrap);",
   "      nc *= mix(0.72, 1.05, smoothstep(-0.9, 0.5, nd.z));",
@@ -321,12 +350,12 @@ export const FS = [
   "    /* 人中（鼻下一道竖线）与嘴线 */",
   "    /* 人中（鼻下一道竖线）与嘴线：嘴线要短、要软，唇角处稍深 —— 画成一条贯穿的细线就成了「画上去的嘴」 */",
   `    float nz = ${g(NOSE.c[2])}; float nx = ${g(NOSE.c[0])};`,
-  "    float phil = (1.0 - smoothstep(0.0, 0.10, abs(p.y))) * step(nz - 1.45, p.z) * step(p.z, nz - 0.55) * step(nx - 0.6, p.x);",
+  "    float phil = (1.0 - smoothstep(0.0, 0.11, abs(p.y))) * step(nz - 2.0, p.z) * step(p.z, nz - 0.5) * step(nx - 0.6, p.x);",
   "    /* 嘴线：从人中下端向两侧先沉后收的一道浅弧（真猫的嘴是「人中 + 两道浅弧」，不是一条硬线） */",
-  "    float mz = nz - 1.45 - 0.55 * abs(p.y) + 0.42 * abs(p.y) * abs(p.y);",
-  "    float mouth = (1.0 - smoothstep(0.0, 0.20, abs(p.z - mz))) * step(nx - 1.1, p.x) * (1.0 - smoothstep(0.8, 1.7, abs(p.y)));",
-  "    float chin = (1.0 - smoothstep(0.0, 0.55, abs(p.z - (nz - 2.05)))) * (1.0 - smoothstep(0.4, 1.3, abs(p.y))) * step(nx - 1.2, p.x);",
-  "    col = mix(col, uInk * 1.3, max(mouth * 0.42, phil * 0.5));",
+  "    float mz = nz - 2.0 - 0.55 * abs(p.y) + 0.42 * abs(p.y) * abs(p.y);",
+  "    float mouth = (1.0 - smoothstep(0.0, 0.28, abs(p.z - mz))) * step(nx - 1.1, p.x) * (1.0 - smoothstep(0.9, 1.9, abs(p.y)));",
+  "    float chin = (1.0 - smoothstep(0.0, 0.55, abs(p.z - (nz - 2.6)))) * (1.0 - smoothstep(0.4, 1.3, abs(p.y))) * step(nx - 1.2, p.x);",
+  "    col = mix(col, uInk * 1.3, max(mouth * 0.78, phil * 0.7));",
   "    col *= 1.0 - 0.10 * chin;",
   "    /* 趾缝：爪前面的几道浅缝 */",
   "    float toe = step(p.z, 1.6) * max(step(9.4, p.x), step(p.x, -17.6)) * (1.0 - smoothstep(0.0, 0.10, abs(fract(p.y * 1.25 + 0.5) - 0.5) - 0.015));",

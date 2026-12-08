@@ -2,7 +2,7 @@
  * 一次性构建猫的网格：身体（距离场 → Surface Nets）+ 耳（薄壳）+ 眼（球）+ 胡须（细条）。
  * 全部由代码生成，不读任何外部模型、贴图或预制动画。
  */
-import { BONE_INDEX, BOUNDS, J, SIZE, WHISKER_ROOT, eyeForward, mirror, type V3 } from "./anatomy";
+import { BONE_INDEX, BOUNDS, J, SIZE, WHISKER_ROOT, earFrame, eyeForward, mirror, type V3 } from "./anatomy";
 import { catField, computeSkin } from "./field";
 import { FUR, furFlow, furLiftBias, furScale } from "./fur";
 import { surfaceNets } from "./mesher";
@@ -418,27 +418,24 @@ class Builder {
   }
 }
 
-/** 耳朵：一片朝前外方凹进去的三角薄壳（耳背 + 耳内 + 边）。 */
+/** 耳朵：一片朝前凹进去的三角壳（耳背 + 耳窝 + 耳缘）。坐标系见 anatomy.ts 的 EAR。 */
 function addEar(b: Builder, side: 1 | -1): void {
-  const base: V3 = side === 1 ? J.earBase : mirror(J.earBase);
-  const U = norm([0.1, 0.4 * side, 0.91]);
-  const F0 = norm([0.86, 0.48 * side, 0.18]);
-  const R = norm(cross(U, F0));
-  const F = norm(cross(R, U));
-  const H = SIZE.earH;
-  const W = SIZE.earW;
+  const fr = earFrame(side);
+  const base: V3 = fr.base;
+  const { R, U, F, H, W } = fr;
   const NU = 32;
   const NV = 20;
   const bone = BONE_INDEX[side === 1 ? "earL" : "earR"];
   const head = BONE_INDEX.head;
-  /* 耳形：根部宽、耳尖圆（真猫的耳尖是圆的，不是尖刺） */
+  /* 耳形：根部宽、耳尖圆钝（真猫的耳尖是圆的，不是尖刺） */
   const halfW = (v: number) => (W / 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 2.4)), 0.62);
-  const thick = (v: number) => 0.6 * (1 - v) + 0.2;
+  /* 耳壁：耳缘薄、耳心厚 —— 耳背因此是一个向后鼓的锥面，耳窝是一个真正凹进去的腔 */
+  const thick = (u: number, v: number) => fr.thickRim + fr.thickMid * Math.max(0, 1 - u * u) * (1 - v);
   const at = (u: number, v: number, inner: boolean): V3 => {
     const hw = halfW(v);
-    /* 耳窝：耳根深、耳尖浅的漏斗形（真猫的耳廓是锥形的，从侧面看得到耳背的宽度） */
-    const cup = -2.3 * Math.pow(Math.max(0, 1 - u * u), 0.62) * (1 - 0.6 * v) - 0.3 * v * v;
-    const t = thick(v);
+    /* 耳窝：耳根深、耳尖浅的漏斗形 */
+    const cup = -fr.cup * Math.pow(Math.max(0, 1 - u * u), 0.62) * (1 - 0.6 * v) - 0.3 * v * v;
+    const t = thick(u, v);
     const y = cup + (inner ? t / 2 : -t / 2);
     return add(add(add(base, R, u * hw), U, v * H), F, y);
   };
@@ -509,25 +506,30 @@ function addEye(b: Builder, side: 1 | -1): void {
   for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) b.quad(rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]);
 }
 
-/** 胡须：每侧 8 根，分四排从胡须垫向外前方散开；uv =（沿长度 0..1, 横向 -1..1）。 */
+/** 胡须：每侧 12 根，分四排从胡须垫向外前方散开；uv =（沿长度 0..1, 横向 -1..1）。 */
 function addWhiskers(b: Builder, side: 1 | -1): void {
   const head = BONE_INDEX.head;
   const root: V3 = [WHISKER_ROOT[0], WHISKER_ROOT[1] * side, WHISKER_ROOT[2]];
   const specs: [number, number, number, number, number][] = [
-    /* [方位角（相对正前，弧度）, 仰角, 长度, 根部前后偏移, 根部上下偏移] */
-    [0.62, 0.2, 4.2, 0.35, 0.42],
-    [0.8, 0.12, 5.2, 0.0, 0.36],
-    [0.98, 0.04, 5.4, -0.3, 0.3],
-    [1.16, -0.04, 4.5, -0.55, 0.22],
-    [0.72, 0.02, 4.8, 0.25, 0.0],
-    [0.9, -0.08, 4.9, -0.1, -0.06],
-    [1.08, -0.16, 4.0, -0.4, -0.12],
-    [0.5, -0.2, 3.0, 0.3, -0.3]
+    /* [方位角（相对正前，弧度）, 仰角, 长度, 根部前后偏移, 根部上下偏移]
+       长度分四档（3.2 / 4.2 / 5.0 / 5.8 cm），四排从胡须垫上缘排到下缘 */
+    [0.55, 0.24, 4.2, 0.35, 0.46],
+    [0.72, 0.16, 5.0, 0.1, 0.42],
+    [0.9, 0.08, 5.8, -0.2, 0.36],
+    [1.08, 0.0, 5.0, -0.5, 0.3],
+    [0.62, 0.06, 4.2, 0.3, 0.12],
+    [0.8, -0.02, 5.4, 0.05, 0.06],
+    [0.98, -0.1, 5.0, -0.25, 0.0],
+    [1.14, -0.18, 3.6, -0.5, -0.06],
+    [0.58, -0.1, 3.2, 0.3, -0.24],
+    [0.78, -0.18, 3.8, 0.05, -0.3],
+    [0.96, -0.26, 3.2, -0.2, -0.36],
+    [0.44, 0.1, 3.2, 0.42, 0.2]
   ];
   for (const [az, el, len, dz, dy] of specs) {
     const dir = norm([Math.cos(az) * Math.cos(el), Math.sin(az) * side * Math.cos(el), Math.sin(el)]);
-    /* 细条：沿长度 8 段，根粗梢细（真猫胡须根部明显更粗） */
-    const SEG = 8;
+    /* 细条：沿长度 10 段 */
+    const SEG = 10;
     const upv = norm([-dir[1] * side, dir[0] * side, 0.35]);
     const side2 = norm(cross(dir, upv));
     const r0 = add(root, [1, 0, 0], dz);
@@ -535,11 +537,11 @@ function addWhiskers(b: Builder, side: 1 | -1): void {
     const prev: number[] = [];
     for (let s = 0; s <= SEG; s++) {
       const t = s / SEG;
-      /* 微微下垂的弧（越靠梢越弯） */
-      const p = add(add(r1, dir, t * len), [0, 0, -1], 1.9 * t * t);
-      /* 四棱柱而不是扁条：扁条从侧面看会变成一条零宽的线，评审读成「带黑色端点的虚线」。
-         粗细保持不变、靠 alpha 渐隐做出「越靠梢越细」（几何收细到亚像素会渲染成串珠） */
-      const rad = 0.027;
+      /* 向下弯垂的弧：越靠梢越弯（真猫的胡须是弧线，不是铁丝） */
+      const p = add(add(r1, dir, t * len), [0, 0, -1], 2.7 * t * t);
+      /* 根粗梢细：根部半径 0.058 cm、梢部 0.016 cm（盲测尺度下根部约 1 px；梢部再靠 alpha 渐隐） */
+      const rad = 0.05 - 0.035 * Math.pow(t, 0.75);
+      /* 四棱柱而不是扁条：扁条从侧面看会变成一条零宽的线，评审读成「带黑色端点的虚线」 */
       prev.push(b.vert(add(p, side2, -rad), [-side2[0], -side2[1], -side2[2]], 4, t, 0, head));
       prev.push(b.vert(add(p, upv, rad), upv, 4, t, 0, head));
       prev.push(b.vert(add(p, side2, rad), side2, 4, t, 0, head));
