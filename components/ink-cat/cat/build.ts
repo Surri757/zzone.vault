@@ -4,8 +4,197 @@
  */
 import { BONE_INDEX, BOUNDS, J, SIZE, mirror, type V3 } from "./anatomy";
 import { catField, computeSkin } from "./field";
-import { furFlow, furScale } from "./fur";
+import { FUR, furFlow, furScale } from "./fur";
 import { surfaceNets } from "./mesher";
+
+/** 毛撮几何：每撮毛是一条沿毛流生长、面向镜头的带子（渲染时在顶点着色器里展开） */
+export interface CatStrands {
+  /** 毛撮中心（绑定坐标） */
+  center: Float32Array;
+  /** 毛根处的表面法线 */
+  normal: Float32Array;
+  /** 这一段毛的方向（绑定坐标） */
+  dir: Float32Array;
+  /** (沿毛长 0..1, 横向 ±1) */
+  uv: Float32Array;
+  /** 半宽（cm） */
+  half: Float32Array;
+  /** 每撮毛的随机 id（0..1） */
+  id: Float32Array;
+  ao: Float32Array;
+  skinIndex: Uint16Array;
+  skinWeight: Float32Array;
+  indices: Uint32Array;
+  vertexCount: number;
+  tufts: number;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 在长毛的表面上按面积加权撒毛撮：底绒（短、密、贴伏）+ 针毛（长、稀、抬起） */
+function buildStrands(
+  pos: number[],
+  nor: number[],
+  part: number[],
+  flow: Float32Array,
+  furScale: Float32Array,
+  ao: Float32Array,
+  skin: number[],
+  wgt: number[],
+  idx: number[]
+): CatStrands {
+  const tri: number[] = [];
+  const cdf: number[] = [];
+  let total = 0;
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i];
+    const b = idx[i + 1];
+    const c = idx[i + 2];
+    if (part[a] > 2.5) continue;
+    if (furScale[a] < 0.2 || furScale[b] < 0.2 || furScale[c] < 0.2) continue;
+    const ax = pos[a * 3];
+    const ay = pos[a * 3 + 1];
+    const az = pos[a * 3 + 2];
+    const e1x = pos[b * 3] - ax;
+    const e1y = pos[b * 3 + 1] - ay;
+    const e1z = pos[b * 3 + 2] - az;
+    const e2x = pos[c * 3] - ax;
+    const e2y = pos[c * 3 + 1] - ay;
+    const e2z = pos[c * 3 + 2] - az;
+    const area = 0.5 * Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+    if (area <= 0) continue;
+    total += area;
+    cdf.push(total);
+    tri.push(a, b, c);
+  }
+  const rnd = mulberry32(20261207);
+  const pick = (): number => {
+    const r = rnd() * total;
+    let lo = 0;
+    let hi = cdf.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cdf[mid] < r) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const SEG = FUR.seg;
+  const tufts = FUR.under + FUR.guard;
+  const vc = tufts * (SEG + 1) * 2;
+  const center = new Float32Array(vc * 3);
+  const normal = new Float32Array(vc * 3);
+  const dir = new Float32Array(vc * 3);
+  const uv = new Float32Array(vc * 2);
+  const half = new Float32Array(vc);
+  const id = new Float32Array(vc);
+  const aoS = new Float32Array(vc);
+  const skinIndex = new Uint16Array(vc * 4);
+  const skinWeight = new Float32Array(vc * 4);
+  const indices = new Uint32Array(tufts * SEG * 6);
+  let v = 0;
+  let ii = 0;
+  for (let n = 0; n < tufts; n++) {
+    const guard = n >= FUR.under;
+    const ti = pick() * 3;
+    const a = tri[ti];
+    const b = tri[ti + 1];
+    const c = tri[ti + 2];
+    let u = rnd();
+    let w = rnd();
+    if (u + w > 1) {
+      u = 1 - u;
+      w = 1 - w;
+    }
+    const w0 = 1 - u - w;
+    const mix3 = (arr: Float32Array | number[], k: number): [number, number, number] => [
+      arr[a * k] * w0 + arr[b * k] * u + arr[c * k] * w,
+      arr[a * k + 1] * w0 + arr[b * k + 1] * u + arr[c * k + 1] * w,
+      arr[a * k + 2] * w0 + arr[b * k + 2] * u + arr[c * k + 2] * w
+    ];
+    const p = mix3(pos, 3);
+    let nr = mix3(nor, 3);
+    const nl = Math.hypot(nr[0], nr[1], nr[2]) || 1;
+    nr = [nr[0] / nl, nr[1] / nl, nr[2] / nl];
+    let fl = mix3(flow, 3);
+    const fl2 = Math.hypot(fl[0], fl[1], fl[2]) || 1;
+    fl = [fl[0] / fl2, fl[1] / fl2, fl[2] / fl2];
+    const fs = furScale[a] * w0 + furScale[b] * u + furScale[c] * w;
+    const aoV = ao[a] * w0 + ao[b] * u + ao[c] * w;
+    const L = (guard ? FUR.guardLen : FUR.len) * (0.35 + 0.65 * Math.min(1.6, fs)) * (0.75 + 0.5 * rnd());
+    const lr = guard ? FUR.guardLift : FUR.lift;
+    const lift = lr[0] + (lr[1] - lr[0]) * rnd();
+    const W = (guard ? FUR.guardWidth : FUR.width) * (0.8 + 0.4 * rnd());
+    const rid = rnd();
+    /* 毛的侧向「毛躁」：每撮毛在切平面内随机偏一点 */
+    const sx = fl[1] * nr[2] - fl[2] * nr[1];
+    const sy = fl[2] * nr[0] - fl[0] * nr[2];
+    const sz = fl[0] * nr[1] - fl[1] * nr[0];
+    const fr = (rnd() - 0.5) * 0.28;
+    let cx = p[0];
+    let cy = p[1];
+    let cz = p[2];
+    const v0 = v;
+    for (let i = 0; i <= SEG; i++) {
+      const t = i / SEG;
+      const th = lift * (1 - 0.55 * t);
+      let dx = fl[0] * Math.cos(th) + nr[0] * Math.sin(th) + sx * fr;
+      let dy = fl[1] * Math.cos(th) + nr[1] * Math.sin(th) + sy * fr;
+      let dz = fl[2] * Math.cos(th) + nr[2] * Math.sin(th) + sz * fr;
+      const dl = Math.hypot(dx, dy, dz) || 1;
+      dx /= dl;
+      dy /= dl;
+      dz /= dl;
+      if (i > 0) {
+        cx += dx * (L / SEG);
+        cy += dy * (L / SEG);
+        cz += dz * (L / SEG);
+      }
+      const hw = (W / 2) * (1 - 0.72 * t);
+      for (const s of [-1, 1]) {
+        center[v * 3] = cx;
+        center[v * 3 + 1] = cy;
+        center[v * 3 + 2] = cz;
+        normal[v * 3] = nr[0];
+        normal[v * 3 + 1] = nr[1];
+        normal[v * 3 + 2] = nr[2];
+        dir[v * 3] = dx;
+        dir[v * 3 + 1] = dy;
+        dir[v * 3 + 2] = dz;
+        uv[v * 2] = t;
+        uv[v * 2 + 1] = s;
+        half[v] = hw;
+        id[v] = rid;
+        aoS[v] = aoV;
+        /* 整撮毛跟毛根所在的顶点走（毛很短，差异可忽略） */
+        for (let k = 0; k < 4; k++) {
+          skinIndex[v * 4 + k] = skin[a * 4 + k];
+          skinWeight[v * 4 + k] = wgt[a * 4 + k];
+        }
+        v++;
+      }
+    }
+    for (let i = 0; i < SEG; i++) {
+      const q = v0 + i * 2;
+      indices[ii++] = q;
+      indices[ii++] = q + 1;
+      indices[ii++] = q + 3;
+      indices[ii++] = q;
+      indices[ii++] = q + 3;
+      indices[ii++] = q + 2;
+    }
+  }
+  return { center, normal, dir, uv, half, id, ao: aoS, skinIndex, skinWeight, indices, vertexCount: vc, tufts };
+}
 
 export interface CatMesh {
   positions: Float32Array;
@@ -26,6 +215,8 @@ export interface CatMesh {
   vertexCount: number;
   /** 身体网格的顶点数（诊断用） */
   bodyVertices: number;
+  /** 毛撮几何（底绒 + 针毛） */
+  strands: CatStrands;
   buildMs: number;
 }
 
@@ -75,13 +266,13 @@ function addEar(b: Builder, side: 1 | -1): void {
   const F = norm(cross(R, U));
   const H = SIZE.earH;
   const W = SIZE.earW;
-  const NU = 24;
-  const NV = 18;
+  const NU = 32;
+  const NV = 20;
   const bone = BONE_INDEX[side === 1 ? "earL" : "earR"];
   const head = BONE_INDEX.head;
   /* 耳形：根部宽、耳尖圆（真猫的耳尖是圆的，不是尖刺） */
   const halfW = (v: number) => (W / 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 2.4)), 0.62);
-  const thick = (v: number) => 0.42 * (1 - v) + 0.1;
+  const thick = (v: number) => 0.55 * (1 - v) + 0.14;
   const at = (u: number, v: number, inner: boolean): V3 => {
     const hw = halfW(v);
     /* 耳窝：耳根深、耳尖浅的漏斗形（真猫的耳廓是锥形的，从侧面看得到耳背的宽度） */
@@ -160,7 +351,7 @@ function addEye(b: Builder, side: 1 | -1): void {
 /** 胡须：每侧 4 根，从胡须垫向外前方散开；uv =（沿长度 0..1, 横向 -1..1）。 */
 function addWhiskers(b: Builder, side: 1 | -1): void {
   const head = BONE_INDEX.head;
-  const root: V3 = [22.9, 1.55 * side, 24.3];
+  const root: V3 = [24.1, 1.6 * side, 25.2];
   const specs: [number, number, number][] = [
     /* [方位角（相对正前，弧度）, 仰角, 长度]：每侧 6 根，长短与角度各不相同 */
     [0.5, 0.16, 6.8],
@@ -181,7 +372,7 @@ function addWhiskers(b: Builder, side: 1 | -1): void {
       const t = s / SEG;
       /* 微微下垂的弧（越靠梢越弯） */
       const p = add(add(root, dir, t * len), [0, 0, -1], 0.9 * t * t);
-      const hw = 0.075 * (1 - t) + 0.012;
+      const hw = 0.055 * (1 - t) + 0.008;
       prev.push(b.vert(add(p, side2, -hw), upv, 4, t, -1, head));
       prev.push(b.vert(add(p, side2, hw), upv, 4, t, 1, head));
     }
@@ -244,6 +435,8 @@ export function buildCatMesh(cell = 0.25): CatMesh {
   for (let v = 0; v < b.count; v++) {
     fur[v] = furScale(b.part[v], [b.pos[v * 3], b.pos[v * 3 + 1], b.pos[v * 3 + 2]]);
   }
+  /* 毛撮几何 */
+  const strands = buildStrands(b.pos, b.nor, b.part, flow, fur, ao, b.skin, b.wgt, b.idx);
   const t1 = typeof performance !== "undefined" ? performance.now() : 0;
   return {
     positions: new Float32Array(b.pos),
@@ -258,6 +451,7 @@ export function buildCatMesh(cell = 0.25): CatMesh {
     indices: new Uint32Array(b.idx),
     vertexCount: b.count,
     bodyVertices: body.vertexCount,
+    strands,
     buildMs: t1 - t0
   };
 }

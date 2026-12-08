@@ -62,7 +62,8 @@ export class TailChain {
       springStep(this.pitch[i], tp, w, dt);
       ay += this.yaw[i].x;
       ap += this.pitch[i].x;
-      const el = clamp(ap, -1.2, 1.5);
+      /* 上限放到 2.2 rad：尾巴竖起后尾尖可以越过竖直向前勾（真猫尾巴竖起时尾尖是往前弯的） */
+      const el = clamp(ap, -1.2, 2.2);
       /* 正偏航 = 朝猫的右侧，所以方位角要减 */
       const az = heading + Math.PI - ay;
       const c = Math.cos(el);
