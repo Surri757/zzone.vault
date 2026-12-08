@@ -17,7 +17,7 @@ const g = (n: number): string => {
 };
 const v3 = (v: readonly number[]): string => `vec3(${g(v[0])}, ${g(v[1])}, ${g(v[2])})`;
 const EYE_C = J.eye;
-const EYE_R: readonly number[] = [1.28, 1.28, 1.0];
+const EYE_R: readonly number[] = [1.38, 1.38, 1.08];
 
 /* —— 共用片段 —— */
 const NOISE_GLSL = [
@@ -186,7 +186,7 @@ export const FS = [
 
   "  /* —— 胡须 —— */",
   "  if (vPart > 3.5) {",
-  "    float a = (1.0 - abs(vUvw.y)) * (1.0 - vUvw.x * 0.6);",
+  "    float a = (1.0 - abs(vUvw.y)) * (1.0 - smoothstep(0.45, 1.0, vUvw.x));",
   "    gl_FragColor = vec4(uPaper * a * (0.6 + 0.4 * sh), a);",
   "    return;",
   "  }",

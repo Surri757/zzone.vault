@@ -95,7 +95,7 @@ export const SIZE = {
   /** 耳根宽 */
   earW: 4.6,
   /** 眼球半径 */
-  eyeR: 1.12,
+  eyeR: 1.22,
   /** 尾长 */
   tailLen: 28,
   /** 尾根 / 尾尖半径 */
@@ -345,7 +345,7 @@ export const SUBS: { c: V3; r: V3; k: number; ax?: [V3, V3, V3] }[] = ([1, -1] a
   const R: V3 = [rgt[0] / rl, rgt[1] / rl, rgt[2] / rl];
   const U: V3 = [f[1] * R[2] - f[2] * R[1], f[2] * R[0] - f[0] * R[2], f[0] * R[1] - f[1] * R[0]];
   const c: V3 = [J.eye[0] + f[0] * 0.95, J.eye[1] + f[1] * 0.95, J.eye[2] + f[2] * 0.95];
-  return { c, r: [0.55, 1.22, 0.85] as V3, k: 0.3, ax: [f, R, U] as [V3, V3, V3] };
+  return { c, r: [0.55, 1.32, 0.92] as V3, k: 0.3, ax: [f, R, U] as [V3, V3, V3] };
 });
 
 /** 包围盒（cm）：绑定姿态下所有基元的范围 */

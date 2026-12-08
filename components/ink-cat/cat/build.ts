@@ -501,14 +501,14 @@ function addWhiskers(b: Builder, side: 1 | -1): void {
   const root: V3 = [WHISKER_ROOT[0], WHISKER_ROOT[1] * side, WHISKER_ROOT[2]];
   const specs: [number, number, number, number, number][] = [
     /* [方位角（相对正前，弧度）, 仰角, 长度, 根部前后偏移, 根部上下偏移] */
-    [0.62, 0.2, 5.0, 0.35, 0.42],
-    [0.8, 0.12, 6.2, 0.0, 0.36],
-    [0.98, 0.04, 6.5, -0.3, 0.3],
-    [1.16, -0.04, 5.4, -0.55, 0.22],
-    [0.72, 0.02, 5.8, 0.25, 0.0],
-    [0.9, -0.08, 5.9, -0.1, -0.06],
-    [1.08, -0.16, 4.8, -0.4, -0.12],
-    [0.5, -0.2, 3.6, 0.3, -0.3]
+    [0.62, 0.2, 4.2, 0.35, 0.42],
+    [0.8, 0.12, 5.2, 0.0, 0.36],
+    [0.98, 0.04, 5.4, -0.3, 0.3],
+    [1.16, -0.04, 4.5, -0.55, 0.22],
+    [0.72, 0.02, 4.8, 0.25, 0.0],
+    [0.9, -0.08, 4.9, -0.1, -0.06],
+    [1.08, -0.16, 4.0, -0.4, -0.12],
+    [0.5, -0.2, 3.0, 0.3, -0.3]
   ];
   for (const [az, el, len, dz, dy] of specs) {
     const dir = norm([Math.cos(az) * Math.cos(el), Math.sin(az) * side * Math.cos(el), Math.sin(el)]);
@@ -522,9 +522,10 @@ function addWhiskers(b: Builder, side: 1 | -1): void {
     for (let s = 0; s <= SEG; s++) {
       const t = s / SEG;
       /* 微微下垂的弧（越靠梢越弯） */
-      const p = add(add(r1, dir, t * len), [0, 0, -1], 1.1 * t * t);
-      /* 四棱柱而不是扁条：扁条从侧面看会变成一条零宽的线，评审读成「带黑色端点的虚线」 */
-      const rad = 0.042 * (1 - t) + 0.032;
+      const p = add(add(r1, dir, t * len), [0, 0, -1], 1.9 * t * t);
+      /* 四棱柱而不是扁条：扁条从侧面看会变成一条零宽的线，评审读成「带黑色端点的虚线」。
+         粗细保持不变、靠 alpha 渐隐做出「越靠梢越细」（几何收细到亚像素会渲染成串珠） */
+      const rad = 0.034;
       prev.push(b.vert(add(p, side2, -rad), [-side2[0], -side2[1], -side2[2]], 4, t, 0, head));
       prev.push(b.vert(add(p, upv, rad), upv, 4, t, 0, head));
       prev.push(b.vert(add(p, side2, rad), side2, 4, t, 0, head));
