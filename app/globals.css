@@ -2404,3 +2404,93 @@ html.laser-hall {
     transition: none;
   }
 }
+
+/* ============================================================
+   舆图 · 视觉改造（构图 / 注记 / 层级 / 入场）
+   ============================================================ */
+
+/* 标题与副题同行：把纵向预算还给球 */
+.atlas-title { margin: 0; }
+
+.atlas-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  margin: 0.4rem 0 0;
+}
+
+.atlas-sub {
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* 图例随舞台走（左下角）：不占头部纵向空间；窄屏灯卡是底部抽屉，图例挪到左上 */
+.atlas-stage .atlas-legend {
+  position: absolute;
+  left: 0;
+  bottom: 0.2rem;
+  z-index: 1;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .atlas-stage .atlas-legend {
+    bottom: auto;
+    top: 0.2rem;
+  }
+}
+
+/* 手柄随动时刻：读数贴着手柄走，拨动时一眼看见拨到了几点 */
+.atlas-dial-time {
+  position: absolute;
+  top: -1.15rem;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--ink-font-mono);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: #f5d76e;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 信息带里的全球摘要：金色，与城市条目区分 */
+.atlas-ticker-item.tk-sum {
+  color: rgba(245, 215, 110, 0.86);
+  letter-spacing: 0.08em;
+}
+
+/* 入场：与大厅同一套「淡入 + 上移」，错峰给头部 / 舞台 / 信息带 / 刻度盘 */
+.atlas-head,
+.atlas-stage,
+.atlas-ticker,
+.atlas-dial {
+  animation: atlas-rise 0.9s cubic-bezier(0.25, 0.1, 0.3, 1) var(--d, 0ms) both;
+}
+
+.atlas-head { --d: 0ms; }
+.atlas-stage { --d: 140ms; }
+.atlas-ticker { --d: 280ms; }
+.atlas-dial { --d: 360ms; }
+
+@keyframes atlas-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-head,
+  .atlas-stage,
+  .atlas-ticker,
+  .atlas-dial {
+    animation: none;
+  }
+}

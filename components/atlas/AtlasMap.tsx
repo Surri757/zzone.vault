@@ -575,6 +575,7 @@ export default function AtlasMap() {
   const handleRef = useRef<HTMLDivElement>(null);
   const readoutRef = useRef<HTMLSpanElement>(null);
   const dialFlagRef = useRef<HTMLImageElement>(null);
+  const handleTimeRef = useRef<HTMLSpanElement>(null);
   const dialNameRef = useRef<HTMLSpanElement>(null);
   const tickerTrackRef = useRef<HTMLDivElement>(null);
   const selectedMicRef = useRef<string | null>(null);
@@ -1027,9 +1028,14 @@ export default function AtlasMap() {
         g.strokeStyle = `rgba(${INKPAPER}, 0.32)`;
         g.strokeRect(fx + 0.5, fy + 0.5, fw - 1, fh - 1);
         g.font = narrow || !isMajor ? `10px ${monoFamily}` : `11px ${monoFamily}`;
-        g.shadowColor = "rgba(7, 9, 6, 0.9)";
-        g.shadowBlur = 3;
-        g.fillStyle = `rgba(198, 210, 228, ${isMajor ? 0.88 : 0.58})`;
+        /* 无底板后的可读性：先垫两遍墨晕（亮夜灯上也立得住），再落字 */
+        g.shadowColor = "rgba(7, 9, 6, 0.95)";
+        g.shadowBlur = 5;
+        g.fillStyle = "rgba(7, 9, 6, 0.5)";
+        g.fillText(name, fx + fw + 4, l.chipH / 2 + 4);
+        g.fillText(name, fx + fw + 4, l.chipH / 2 + 4);
+        g.shadowBlur = 0;
+        g.fillStyle = `rgba(208, 220, 238, ${isMajor ? 0.94 : 0.7})`;
         g.fillText(name, fx + fw + 4, l.chipH / 2 + 4);
         l.chipBmp = c;
       }
@@ -2500,9 +2506,10 @@ export default function AtlasMap() {
           orbitCache.set(gn, c);
         }
         const rd = s0.el.rDisp;
-        // 双 pass：前段常 α + 球后段幽灵 α（断笔改降亮——笼的后半张）
-        for (let pass = 0; pass < 2; pass++) {
-          ctx.strokeStyle = `rgba(85, 175, 255, ${(pass === 0 ? arcAlpha : ghostAlpha).toFixed(3)})`;
+        // 三 pass：正面芯部常 α + 正面近轮廓降 α + 球后幽灵 α（越靠边越暗 = 透视衰减）
+        for (let pass = 0; pass < 3; pass++) {
+          const alpha = pass === 0 ? arcAlpha : pass === 1 ? arcAlpha * 0.5 : ghostAlpha;
+          ctx.strokeStyle = `rgba(85, 175, 255, ${alpha.toFixed(3)})`;
           ctx.beginPath();
           let started = false;
           for (let i = 0; i <= 48; i++) {
@@ -2510,7 +2517,9 @@ export default function AtlasMap() {
             const zc = (X * Ex + Y * Ey + Z * Ez) * rd;
             const rho = Math.sqrt(Math.max(0, rd * rd - zc * zc));
             const behind = zc < 0 && rho < 1;
-            if ((pass === 0) === behind) {
+            const limb = !behind && zc < rd * 0.45; // 正面但已贴近轮廓：降 α
+            const want = pass === 2 ? behind : pass === 1 ? limb : !behind && !limb;
+            if (!want) {
               started = false;
               continue;
             }
@@ -3132,6 +3141,14 @@ export default function AtlasMap() {
       ctx.beginPath();
       ctx.arc(l.x, l.y, core, 0, Math.PI * 2);
       ctx.fill();
+      if (l.state === "CLOSED" && pct !== null && Math.abs(pct) > 0.005) {
+        /* 休市：上一交易日的方向用一圈细环留住——芯点仍暗，不与开市灯争亮度 */
+        ctx.strokeStyle = rgba(pct > 0 ? CINNABAR : SILVER, clamp(0.5 + 0.25 * i, 0, 1));
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(l.x, l.y, core + 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       if (l.state === "OPEN" && i > 0.7) {
         ctx.fillStyle = `rgba(255, 244, 224, ${(((i - 0.7) / 0.3) * 0.8 * z).toFixed(3)})`;
         ctx.beginPath();
@@ -3153,8 +3170,7 @@ export default function AtlasMap() {
      * 防打架：焦点 > 大所 > 开市 > 其余的优先级排序，先到先得好位，后到者八向试探，
      * 全撞则向下找空档；间距阈值 4px 视觉不贴脸。 */
     function layoutChips(rotFast: boolean) {
-      const desktopFull = W >= 900; // 桌面前半球全员（27 所正面约 14-15 枚）
-      const narrow = W < 640;
+      const SAFE = 8; // 芯片离舞台边缘的安全边距：贴边会被画布裁掉描边，也不雅
       const placed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
       const items = lamps
         .filter((l) => {
@@ -3164,13 +3180,8 @@ export default function AtlasMap() {
           }
           const focus = l === hoverLamp || l.exch.mic === selectedMicRef.current || l === sweepLamp;
           const open = l.state === "OPEN" || l.state === "BREAK";
-          const on = rotFast
-            ? MAJOR_SET.has(l.exch.mic) || focus
-            : desktopFull
-              ? true
-              : narrow
-                ? zoom >= 1.4 || MAJOR_SET.has(l.exch.mic) || open || focus // 窄屏放大唤回次要芯片（与中带宽同款逃生门）
-                : zoom >= 1.4 || MAJOR_SET.has(l.exch.mic) || open || focus;
+          /* 注记而非清单：默认只标焦点 / 大所 / 开市，其余等放大（≥1.25）再请出来 */
+          const on = rotFast ? MAJOR_SET.has(l.exch.mic) || focus : focus || MAJOR_SET.has(l.exch.mic) || open || zoom >= 1.25;
           l.chipOn = on;
           return on;
         })
@@ -3199,8 +3210,8 @@ export default function AtlasMap() {
         let by = 0;
         let ok = false;
         for (const [ox, oy] of candidates) {
-          const x = clamp(l.x + ox, 2, Math.max(2, W - l.chipW - 2));
-          const y = clamp(l.y + oy, 2, Math.max(2, H - l.chipH - 2));
+          const x = clamp(l.x + ox, SAFE, Math.max(SAFE, W - l.chipW - SAFE));
+          const y = clamp(l.y + oy, SAFE, Math.max(SAFE, H - l.chipH - SAFE));
           if (!hit(x, y, l.chipW, l.chipH)) {
             bx = x;
             by = y;
@@ -3210,21 +3221,21 @@ export default function AtlasMap() {
         }
         if (!ok) {
           // 八向全撞：沿右下方向找空档（最多 12 步）
-          const x = clamp(l.x + gap, 2, Math.max(2, W - l.chipW - 2));
-          let y = clamp(l.y + gap, 2, Math.max(2, H - l.chipH - 2));
+          const x = clamp(l.x + gap, SAFE, Math.max(SAFE, W - l.chipW - SAFE));
+          let y = clamp(l.y + gap, SAFE, Math.max(SAFE, H - l.chipH - SAFE));
           for (let k = 0; k < 12 && !ok; k++) {
             if (!hit(x, y, l.chipW, l.chipH)) {
               bx = x;
               by = y;
               ok = true;
             }
-            y = clamp(y + l.chipH + 4, 2, Math.max(2, H - l.chipH - 2));
+            y = clamp(y + l.chipH + 4, SAFE, Math.max(SAFE, H - l.chipH - SAFE));
           }
         }
         if (!ok) {
           // 兜底：允许与既有芯片重叠（27 枚内极少走到）
-          bx = clamp(l.x + gap, 2, Math.max(2, W - l.chipW - 2));
-          by = clamp(l.y + gap, 2, Math.max(2, H - l.chipH - 2));
+          bx = clamp(l.x + gap, SAFE, Math.max(SAFE, W - l.chipW - SAFE));
+          by = clamp(l.y + gap, SAFE, Math.max(SAFE, H - l.chipH - SAFE));
         }
         l.chipX = bx;
         l.chipY = by;
@@ -3238,12 +3249,19 @@ export default function AtlasMap() {
         if (!l.chipOn || !l.chipBmp) continue;
         const fk = l.faceT > 0 ? Math.sin((l.faceT / 0.45) * Math.PI) : 0;
         const focus = l === hoverLamp || l.exch.mic === selectedMicRef.current || l === sweepLamp || fk > 0.05;
-        const bodyA =
-          (0.45 + 0.55 * clamp(l.cur, 0, 1)) * smoothstep(0.15, 0.35, l.z) * bootK * l.chipA * (1 + l.breathK * 0.48 + fk * 0.4);
+        /* globalAlpha 只认 0–1（越界赋值会被忽略），所以呼吸/迎面那点提亮必须钳住 */
+        const bodyA = clamp(
+          (0.45 + 0.55 * clamp(l.cur, 0, 1)) * smoothstep(0.15, 0.35, l.z) * bootK * l.chipA * (1 + l.breathK * 0.48 + fk * 0.4),
+          0,
+          1
+        );
         if (bodyA <= 0.03) continue;
         // 就近短引线：灯点 → 芯片近边的小连笔（点到边的自然连线，不再有长直线）
         const ex = clamp(l.x, l.chipX + 4, l.chipX + l.chipW - 4);
         const ey = l.y <= l.chipY ? l.chipY : l.chipY + l.chipH;
+        /* 引线、底板、字同走一条 alpha：分开画会留下「有框没字」的空芯片 */
+        ctx.save();
+        ctx.globalAlpha = bodyA;
         if (glMode) {
           ctx.strokeStyle = "rgba(7, 9, 14, 0.32)";
           ctx.lineWidth = 2.5;
@@ -3252,21 +3270,19 @@ export default function AtlasMap() {
           ctx.lineTo(ex, ey);
           ctx.stroke();
         }
-        ctx.strokeStyle = focus ? "rgba(190, 205, 225, 0.5)" : "rgba(190, 205, 225, 0.16)";
+        ctx.strokeStyle = focus ? "rgba(190, 205, 225, 0.5)" : "rgba(190, 205, 225, 0.2)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(l.x, l.y);
         ctx.lineTo(ex, ey);
         ctx.stroke();
-        // 卫星模式常垫墨底：亮色影像上的可读性（不只是焦点态）
-        if (glMode || focus) {
-          ctx.fillStyle = focus ? "rgba(8, 12, 20, 0.78)" : "rgba(8, 12, 20, 0.5)";
-          ctx.fillRect(l.chipX - 2, l.chipY - 2, l.chipW + 4, l.chipH + 4);
+        /* 底板只在焦点态出现：常驻方框会盖住夜灯，球面读成一堆 UI 卡片 */
+        if (focus) {
+          ctx.fillStyle = "rgba(8, 12, 20, 0.78)";
+          ctx.fillRect(l.chipX - 3, l.chipY - 3, l.chipW + 6, l.chipH + 6);
           ctx.strokeStyle = "rgba(190, 205, 225, 0.55)";
-          ctx.strokeRect(l.chipX - 2.5, l.chipY - 2.5, l.chipW + 5, l.chipH + 5);
+          ctx.strokeRect(l.chipX - 3.5, l.chipY - 3.5, l.chipW + 7, l.chipH + 7);
         }
-        ctx.save();
-        ctx.globalAlpha = bodyA;
         ctx.drawImage(l.chipBmp, l.chipX, l.chipY, l.chipW, l.chipH);
         ctx.restore();
       }
@@ -3367,23 +3383,50 @@ export default function AtlasMap() {
       const el = tickerTrackRef.current;
       if (!el) return;
       if (rotDrag || Math.abs(velYaw) > 2) return; // 旋转中冻结，停稳后下一帧重建
-      const facing = lamps.filter((l) => l.z > 0.35).sort((a, b) => a.x - b.x);
-      const sig = facing
-        .map((l) => {
-          const s = signalsRef.current[l.exch.mic];
-          const pct = s && Number.isFinite(s.changePct) ? (s.changePct as number) : null;
-          return `${l.exch.mic}:${l.state}:${pct === null ? "-" : pct.toFixed(2)}:${l.z > faceThresh() ? "F" : ""}`;
-        })
-        .join(",");
+      /* 全球风险偏好摘要 + 开市/一小时内开市的所——不再重复球面注记里的城市清单 */
+      const live = lamps.filter((l) => {
+        if (l.state === "OPEN" || l.state === "BREAK") return true;
+        return l.state === "PRE" && nextBoundaryAfter(l.exch, nowMs) - nowMs < 3_600_000;
+      });
+      const order = (l: (typeof lamps)[number]) => (l.state === "OPEN" ? 0 : l.state === "BREAK" ? 1 : 2);
+      const mag = (l: (typeof lamps)[number]) => {
+        const s = signalsRef.current[l.exch.mic];
+        return s && Number.isFinite(s.changePct) ? Math.abs(s.changePct as number) : -1;
+      };
+      const liveSorted = live.slice().sort((a, b) => order(a) - order(b) || mag(b) - mag(a) || a.exch.zh.localeCompare(b.exch.zh));
+      let up = 0;
+      let down = 0;
+      let flat = 0;
+      for (const l of lamps) {
+        const s = signalsRef.current[l.exch.mic];
+        const pct = s && Number.isFinite(s.changePct) ? (s.changePct as number) : null;
+        if (pct === null) continue;
+        if (pct > 0.005) up++;
+        else if (pct < -0.005) down++;
+        else flat++;
+      }
+      const opens = lamps.filter((l) => l.state === "OPEN" || l.state === "BREAK").length;
+      const nodata = lamps.length - up - down - flat;
+      const summary = `全球 · 开市 ${opens} 所 · 涨 ${up} · 跌 ${down} · 平 ${flat}${nodata > 0 ? ` · 无据 ${nodata}` : ""}`;
+      const sig =
+        summary +
+        "|" +
+        liveSorted
+          .map((l) => {
+            const s = signalsRef.current[l.exch.mic];
+            const pct = s && Number.isFinite(s.changePct) ? (s.changePct as number) : null;
+            return `${l.exch.mic}:${l.state}:${pct === null ? "-" : pct.toFixed(2)}:${l.z > faceThresh() ? "F" : ""}`;
+          })
+          .join(",");
       if (sig === tickerSig) return;
       tickerSig = sig;
       el.textContent = "";
       const wrap = tickerTrackRef.current?.parentElement;
-      if (facing.length === 0) {
-        // 空态：正对皆洋——静态占位，不跑马（is-empty 停动画）
+      if (liveSorted.length === 0) {
+        // 空态：全球皆休市——静态占位，不跑马（is-empty 停动画）
         const span = document.createElement("span");
         span.className = "atlas-ticker-item is-empty";
-        span.textContent = "此面皆洋 · 转动地球寻灯";
+        span.textContent = `${summary} · 此刻皆休市`;
         el.appendChild(span);
         el.classList.add("is-empty");
         if (wrap) wrap.classList.add("is-empty");
@@ -3416,7 +3459,13 @@ export default function AtlasMap() {
         span.appendChild(document.createTextNode(` ${STATE_ZH[l.state]}${pct === null ? "" : ` ${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`}`));
         return span;
       };
-      const oneSet = facing.map(mkItem);
+      const mkSummary = () => {
+        const span = document.createElement("span");
+        span.className = "atlas-ticker-item tk-sum";
+        span.textContent = summary;
+        return span;
+      };
+      const oneSet = [mkSummary(), ...liveSorted.map(mkItem)];
       // 复制到 ≥2× 视口宽，循环里不留空窗；双份起步保证无缝
       let copies = 2;
       for (const it of oneSet) frag.appendChild(it);
@@ -4076,8 +4125,9 @@ export default function AtlasMap() {
       ensureLoop();
     };
 
-    /* ---- 待机呼吸：每 6~11s 挑一盏正面可见的亮灯做一次 0.8s 微光 ---- */
+    /* ---- 待机呼吸：每 7s 一次 0.8s 微光，按屏位自左向右轮流——脉搏沿正面走成一道波 ---- */
     let breathTimer = 0;
+    let breathX = -Infinity; // 上一次呼吸的屏位；下一次挑它右边最近的一盏，到头回绕
     function scheduleBreath() {
       clearTimeout(breathTimer);
       if (reduced) return;
@@ -4092,12 +4142,15 @@ export default function AtlasMap() {
           const pickOpens = opens.length > 0 && (pres.length === 0 || Math.random() < 0.7);
           const pool = pickOpens ? opens : pres;
           if (pool.length > 0) {
-            pool[Math.floor(Math.random() * pool.length)].breathT = 0.8;
+            const sorted = pool.slice().sort((a, b) => a.x - b.x);
+            const next = sorted.find((l) => l.x > breathX) ?? sorted[0];
+            next.breathT = 0.8;
+            breathX = next.x;
             ensureLoop();
           }
           scheduleBreath();
         },
-        6000 + Math.random() * 5000,
+        7000,
       );
     }
 
@@ -4112,7 +4165,18 @@ export default function AtlasMap() {
       const flagEl = dialFlagRef.current;
       const nameEl = dialNameRef.current;
       const c = zonedClock(new Date(displayMs), browserTz);
-      if (handle && c) handle.style.left = `${((c.minutes / 1440) * 100).toFixed(2)}%`;
+      if (handle && c) {
+        const pct = c.minutes / 1440;
+        handle.style.left = `${(pct * 100).toFixed(2)}%`;
+        const timeEl = handleTimeRef.current;
+        if (timeEl) {
+          const hh = String(Math.floor(c.minutes / 60)).padStart(2, "0");
+          const mm = String(Math.floor(c.minutes % 60)).padStart(2, "0");
+          timeEl.textContent = `${hh}:${mm}`;
+          /* 贴边时改左/右对齐，标签不出轨 */
+          timeEl.style.transform = pct < 0.07 ? "translateX(0)" : pct > 0.93 ? "translateX(-100%)" : "translateX(-50%)";
+        }
+      }
       const d = new Date(displayMs);
       const utc = formatLocalTime("UTC", d);
       const bj = formatLocalTime("Asia/Shanghai", d);
@@ -4178,9 +4242,12 @@ export default function AtlasMap() {
       canvas.width = Math.max(1, Math.round(W * DPR));
       canvas.height = Math.max(1, Math.round(H * DPR));
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-      R = Math.max(8, 0.4 * Math.min(W, H)); // 球径占短边 80%
+      /* 球径顶满舞台短边：0.46 刚好容下外圈包浆辉光（到 1.072R）不被舞台裁切；
+         竖屏留 12% 给手指与芯片。横屏球心居中，竖屏略偏高。 */
+      const landscape = W >= H;
+      R = Math.max(8, (landscape ? 0.46 : 0.44) * Math.min(W, H));
       cx = W / 2;
-      cy = H * 0.43; // 光学中心略偏高（下方留给芯片与刻度盘）
+      cy = landscape ? H * 0.5 : H * 0.47;
       glr?.resize(Math.max(1, Math.round(W * DPR)), Math.max(1, Math.round(H * DPR)));
       bakeSphere();
       bakeChips();
@@ -4392,8 +4459,10 @@ export default function AtlasMap() {
               返回大厅
             </Link>
           </div>
-          <h1 className="atlas-title">图</h1>
-          <p className="atlas-sub">舆图 · 灯色即当地基准指数涨跌 —— 朱涨银跌，全球风险偏好一眼可辨</p>
+          <div className="atlas-title-row">
+            <h1 className="atlas-title">图</h1>
+            <p className="atlas-sub">舆图 · 灯色即当地基准指数涨跌 —— 朱涨银跌，全球风险偏好一眼可辨</p>
+          </div>
         </div>
         <div className="atlas-side">
           <div className="atlas-counts" aria-live="off">
@@ -4404,12 +4473,6 @@ export default function AtlasMap() {
             ))}
           </div>
           <p className="atlas-clock">{clockText}</p>
-          <p className="atlas-legend">
-            <i className="lg-up" /> 涨
-            <i className="lg-down" /> 跌
-            <i className="lg-gold" /> 平/无据
-            <i className="lg-off" /> 休市
-          </p>
         </div>
       </header>
 
@@ -4422,6 +4485,12 @@ export default function AtlasMap() {
           aria-label="世界交易所开闭市卫星地球：拖动旋转地球，底部刻度盘拨动时间"
         />
         <div className="atlas-tip" ref={tipRef} aria-hidden="true" />
+        <p className="atlas-legend">
+          <i className="lg-up" /> 涨
+          <i className="lg-down" /> 跌
+          <i className="lg-gold" /> 平/无据
+          <i className="lg-off" /> 休市
+        </p>
         {selected && <LampCard rec={selected} sig={signals[selected.mic]} onClose={() => setSelectedMic(null)} />}
       </main>
 
@@ -4457,6 +4526,7 @@ export default function AtlasMap() {
           <span className="atlas-dial-tick t24">24</span>
           <div className="atlas-dial-handle" ref={handleRef}>
             <i />
+            <span className="atlas-dial-time" ref={handleTimeRef} />
           </div>
         </div>
         <span className="atlas-dial-readwrap">
