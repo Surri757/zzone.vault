@@ -82,7 +82,7 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
   geo.setAttribute("flow", new THREE.BufferAttribute(data.flow, 3));
   geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
 
-  /* 毛丝几何：实例化。模板 (seg+1)*2 个顶点全猫共用一份，每根毛只带 22 个实例属性 */
+  /* 毛丝几何：实例化。模板 (seg+1)*2 个顶点全猫共用一份，每根毛只带 19 个浮点 + 4 个 uint16 实例属性 */
   const st = data.strands;
   const sgeo = new THREE.InstancedBufferGeometry();
   sgeo.setAttribute("position", new THREE.BufferAttribute(st.template, 3));
@@ -92,6 +92,8 @@ export function createCatRenderer(gl: WebGLRenderingContext): CatRenderer {
   sgeo.setAttribute("flow", new THREE.InstancedBufferAttribute(st.flow, 3));
   sgeo.setAttribute("params", new THREE.InstancedBufferAttribute(st.params, 4));
   sgeo.setAttribute("ao", new THREE.InstancedBufferAttribute(st.ao, 1));
+  sgeo.setAttribute("clump", new THREE.InstancedBufferAttribute(st.clump, 4));
+  sgeo.setAttribute("cid", new THREE.InstancedBufferAttribute(st.cid, 1));
   sgeo.setAttribute("skinIndex", new THREE.InstancedBufferAttribute(st.skinIndex, 4));
   sgeo.setAttribute("skinWeight", new THREE.InstancedBufferAttribute(st.skinWeight, 4));
   sgeo.instanceCount = st.count;
