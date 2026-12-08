@@ -11,9 +11,9 @@ import { clamp } from "./math";
  */
 export const BODY = {
   /** 鼻尖到臀（不含尾） */
-  len: 46,
+  len: 44.5,
   /** 脊柱长度（颈根 → 尾根）：行为层的 7 个脊柱关节沿它分布 */
-  spineLen: 33.2,
+  spineLen: 30.7,
   /** 站立时脊柱在颈根 / 尾根的高度 */
   shoulderH: 23.2,
   hipH: 21.6,

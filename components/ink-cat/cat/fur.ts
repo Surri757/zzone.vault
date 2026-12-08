@@ -121,8 +121,8 @@ export function furFlow(part: number, bind: [number, number, number], normal: [n
 /** 毛长比例（1 = 标准）。吻端、鼻镜、眼睑、爪垫几乎无毛；耳短；面部越靠吻端越短。 */
 export function furScale(part: number, p: V3): number {
   if (part === 3 || part === 4) return 0;
-  if (part === 1) return 0.3;
-  if (part === 2) return 0.14;
+  if (part === 1) return 0.4;
+  if (part === 2) return 0.3;
   const x = p[0];
   const y = p[1];
   const z = p[2];
@@ -134,7 +134,7 @@ export function furScale(part: number, p: V3): number {
   const ed = Math.hypot((x - J.eye[0]) / 1.6, (Math.abs(y) - J.eye[1]) / 1.6, (z - J.eye[2]) / 1.5);
   s *= smooth(0.8, 1.6, ed);
   /* 爪：短毛；四肢下段（腕 / 飞节以下）也比躯干短 */
-  s *= 0.42 + 0.58 * smooth(0.8, 6.0, z);
+  s *= 0.55 + 0.45 * smooth(0.8, 6.0, z);
   if (z < 12.5 && x > -24) s *= 0.45 + 0.55 * smooth(6.0, 13.0, z);
   /* 腹侧与胸前：略长 */
   if (z > 10 && z < 20 && x > -16 && x < 12) s *= 1.15;

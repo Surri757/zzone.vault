@@ -278,7 +278,7 @@ function addEar(b: Builder, side: 1 | -1): void {
   const head = BONE_INDEX.head;
   /* 耳形：根部宽、耳尖圆（真猫的耳尖是圆的，不是尖刺） */
   const halfW = (v: number) => (W / 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 2.4)), 0.62);
-  const thick = (v: number) => 0.55 * (1 - v) + 0.14;
+  const thick = (v: number) => 0.6 * (1 - v) + 0.2;
   const at = (u: number, v: number, inner: boolean): V3 => {
     const hw = halfW(v);
     /* 耳窝：耳根深、耳尖浅的漏斗形（真猫的耳廓是锥形的，从侧面看得到耳背的宽度） */
@@ -382,13 +382,19 @@ function addWhiskers(b: Builder, side: 1 | -1): void {
       const t = s / SEG;
       /* 微微下垂的弧（越靠梢越弯） */
       const p = add(add(r1, dir, t * len), [0, 0, -1], 1.1 * t * t);
-      const hw = 0.062 * (1 - t) + 0.026;
-      prev.push(b.vert(add(p, side2, -hw), upv, 4, t, -1, head));
-      prev.push(b.vert(add(p, side2, hw), upv, 4, t, 1, head));
+      /* 四棱柱而不是扁条：扁条从侧面看会变成一条零宽的线，评审读成「带黑色端点的虚线」 */
+      const rad = 0.05 * (1 - t) + 0.028;
+      prev.push(b.vert(add(p, side2, -rad), [-side2[0], -side2[1], -side2[2]], 4, t, 0, head));
+      prev.push(b.vert(add(p, upv, rad), upv, 4, t, 0, head));
+      prev.push(b.vert(add(p, side2, rad), side2, 4, t, 0, head));
+      prev.push(b.vert(add(p, upv, -rad), [-upv[0], -upv[1], -upv[2]], 4, t, 0, head));
     }
     for (let s = 0; s < SEG; s++) {
-      const a = prev[s * 2];
-      b.quad(a, a + 1, a + 3, a + 2);
+      const a = prev[s * 4];
+      for (let k = 0; k < 4; k++) {
+        const k2 = (k + 1) % 4;
+        b.quad(a + k, a + k2, a + 4 + k2, a + 4 + k);
+      }
     }
   }
 }
