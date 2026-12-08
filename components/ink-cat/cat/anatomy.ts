@@ -99,8 +99,8 @@ export const SIZE = {
   /** 尾长 */
   tailLen: 28,
   /** 尾根 / 尾尖半径 */
-  tailR0: 1.75,
-  tailR1: 1.0,
+  tailR0: 1.5,
+  tailR1: 0.85,
   /** 毛长（参考值；实际毛长在 fur.ts） */
   furLen: 1.8
 } as const;
